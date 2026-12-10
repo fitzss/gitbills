@@ -851,6 +851,133 @@ def format_passport_markdown(p) -> str:
     )
 
 
+
+WORK_PROTOCOL = 'gitbills-work/1'
+
+
+def clean_work_limit(v):
+    if v is None:
+        return None
+    if isinstance(v, bool):
+        fail('invalid_field', 'limit must be an integer between 1 and 100.')
+    if isinstance(v, str):
+        if not re.fullmatch(r'[0-9]+', v):
+            fail('invalid_field', 'limit must be an integer between 1 and 100.')
+        n = int(v)
+    elif isinstance(v, int):
+        n = v
+    elif isinstance(v, float) and v.is_integer():
+        n = int(v)
+    else:
+        fail('invalid_field', 'limit must be an integer between 1 and 100.')
+    if n < 1 or n > 100:
+        fail('invalid_field', 'limit must be an integer between 1 and 100.')
+    return n
+
+
+def normalize_work(j, origin: str = DEFAULT_ORIGIN, repo=None, limit=None) -> dict:
+    """Normalize gitbills.com /work.json into gitbills-work/1 (src/remote.js normalizeWork)."""
+    if isinstance(j, list):
+        raw_list = j
+    elif _is_obj(j):
+        if isinstance(j.get('items'), list):
+            raw_list = j['items']
+        elif isinstance(j.get('bounties'), list):
+            raw_list = j['bounties']
+        elif isinstance(j.get('bills'), list):
+            raw_list = j['bills']
+        elif isinstance(j.get('work'), list):
+            raw_list = j['work']
+        else:
+            raw_list = []
+    else:
+        raw_list = []
+    items = []
+    for row in raw_list:
+        if not _is_obj(row):
+            continue
+        item_repo = (row['repo'].strip() if isinstance(row.get('repo'), str)
+                     else row['repository'].strip() if isinstance(row.get('repository'), str) else '')
+        num_raw = row.get('number') if row.get('number') is not None else row.get('issue_number')
+        number = num_raw if (isinstance(num_raw, int) and not isinstance(num_raw, bool) and num_raw >= 0) else None
+        ref_raw = row.get('ref')
+        if isinstance(ref_raw, str) and ref_raw.strip():
+            ref = ref_raw.strip()
+        elif item_repo and number is not None:
+            ref = '%s#%d' % (item_repo, number)
+        else:
+            ref = item_repo
+        rew_raw = row.get('reward')
+        cred_raw = row.get('credits')
+        if isinstance(rew_raw, str) and rew_raw.strip():
+            reward = rew_raw.strip()
+        elif isinstance(cred_raw, (int, float, str)) and not isinstance(cred_raw, bool):
+            reward = '%s Credits' % cred_raw
+        else:
+            reward = ''
+        eco = (row['ecosystem'].strip() if isinstance(row.get('ecosystem'), str)
+               else row['platform'].strip() if isinstance(row.get('platform'), str) else '')
+        title = row['title'].strip() if isinstance(row.get('title'), str) else ''
+        url = (row['url'].strip() if isinstance(row.get('url'), str)
+               else row['html_url'].strip() if isinstance(row.get('html_url'), str) else '')
+        items.append({'repo': item_repo, 'number': number, 'ref': ref, 'reward': reward, 'ecosystem': eco, 'title': title, 'url': url})
+    sliced = items[:limit] if limit is not None else items
+    return {'protocol': WORK_PROTOCOL, 'origin': origin, 'repo': repo, 'limit': limit, 'count': len(sliced), 'items': sliced}
+
+
+def fetch_work(repo=None, limit=None, origin: str = DEFAULT_ORIGIN, opener=None) -> dict:
+    """Fetch open bounty bills from GET ${origin}/work.json."""
+    clean_r = None if repo is None else clean_repo(repo)
+    clean_l = clean_work_limit(limit)
+    base = clean_origin(origin)
+    qs = []
+    if clean_r is not None:
+        qs.append('repo=%s' % urllib.parse.quote(clean_r, safe=''))
+    if clean_l is not None:
+        qs.append('limit=%s' % urllib.parse.quote(str(clean_l), safe=''))
+    url = '%s/work.json%s' % (base, ('?' + '&'.join(qs)) if qs else '')
+    r = request_json(url, opener=opener)
+    if r['status'] != 200:
+        _http_fail(r['status'], urllib.parse.urlparse(url).netloc, 'the work board')
+    if not _is_obj(r['json']) and not isinstance(r['json'], list):
+        fail('invalid_response', 'gitbills.com answered without a JSON object or array.')
+    return normalize_work(r['json'], base, clean_r, clean_l)
+
+
+def format_work_terminal(w) -> str:
+    """Terminal listing for open bounty bills (src/remote.js formatWorkTerminal)."""
+    lines = ['GitBills work board (%d open bill(s))' % w['count']]
+    if not w['items']:
+        lines.append('  No open bounty bills matched.')
+        return '\n'.join(lines)
+    for it in w['items']:
+        lines.append('  %s | %s | %s | %s' % (it['ref'] or 'unknown', it['reward'] or '-', it['ecosystem'] or '-', it['title'] or '-'))
+        if it['url']:
+            lines.append('    %s' % it['url'])
+    return '\n'.join(lines)
+
+
+def _md_cell(s) -> str:
+    return re.sub(r'[\r\n]+', ' ', str(s or '-')).replace('|', '\\|')
+
+
+def format_work_markdown(w) -> str:
+    """Markdown table for open bounty bills (src/remote.js formatWorkMarkdown)."""
+    lines = [
+        '| Bill | Reward | Ecosystem | Title | URL |',
+        '| --- | --- | --- | --- | --- |',
+    ]
+    if not w['items']:
+        lines.append('| _none_ | - | - | No open bounty bills matched. | - |')
+        return '\n'.join(lines)
+    for it in w['items']:
+        lines.append('| %s | %s | %s | %s | %s |' % (
+            _md_cell(it['ref'] or 'unknown'), _md_cell(it['reward']), _md_cell(it['ecosystem']),
+            _md_cell(it['title']), _md_cell(it['url']),
+        ))
+    return '\n'.join(lines)
+
+
 def remote_options(env) -> dict:
     """The online options from GITBILLS_ORIGIN, GITBILLS_GITHUB_API and GITHUB_TOKEN or GH_TOKEN (src/remote.js)."""
     return {'origin': clean_origin(env.get('GITBILLS_ORIGIN')), 'github_api': clean_api_base(env.get('GITBILLS_GITHUB_API')),

@@ -560,6 +560,101 @@ export function formatPassportMarkdown(p) {
     + `${p.verified_proofs_count} verified proof(s), ${p.merged_prs} verified merge receipt(s).`;
 }
 
+
+// work: Verified Work / Bounty Bill Exchange (GET ${origin}/work.json).
+export const WORK_PROTOCOL = 'gitbills-work/1';
+
+export function cleanWorkLimit(v) {
+  if (v === null || v === undefined) return null;
+  let n;
+  if (typeof v === 'string') {
+    if (!/^[0-9]+$/.test(v)) fail('invalid_field', 'limit must be an integer between 1 and 100.');
+    n = Number(v);
+  } else if (typeof v === 'number') {
+    n = v;
+  } else {
+    fail('invalid_field', 'limit must be an integer between 1 and 100.');
+  }
+  if (!Number.isSafeInteger(n) || n < 1 || n > 100) fail('invalid_field', 'limit must be an integer between 1 and 100.');
+  return n;
+}
+
+export function normalizeWork(json, {origin = DEFAULT_ORIGIN, repo = null, limit = null} = {}) {
+  const rawList = Array.isArray(json)
+    ? json
+    : isObj(json)
+      ? (Array.isArray(json.items) ? json.items
+        : Array.isArray(json.bounties) ? json.bounties
+          : Array.isArray(json.bills) ? json.bills
+            : Array.isArray(json.work) ? json.work : [])
+      : [];
+  const items = [];
+  for (const row of rawList) {
+    if (!isObj(row)) continue;
+    const itemRepo = typeof row.repo === 'string' ? row.repo.trim()
+      : typeof row.repository === 'string' ? row.repository.trim() : '';
+    const numRaw = row.number ?? row.issue_number ?? null;
+    const number = typeof numRaw === 'number' && Number.isSafeInteger(numRaw) && numRaw >= 0 ? numRaw : null;
+    const ref = typeof row.ref === 'string' && row.ref.trim()
+      ? row.ref.trim()
+      : (itemRepo && number !== null ? `${itemRepo}#${number}` : itemRepo);
+    const reward = typeof row.reward === 'string' && row.reward.trim()
+      ? row.reward.trim()
+      : (typeof row.credits === 'number' || typeof row.credits === 'string' ? `${row.credits} Credits` : '');
+    const ecosystem = typeof row.ecosystem === 'string' ? row.ecosystem.trim()
+      : typeof row.platform === 'string' ? row.platform.trim() : '';
+    const title = typeof row.title === 'string' ? row.title.trim() : '';
+    const url = typeof row.url === 'string' ? row.url.trim()
+      : typeof row.html_url === 'string' ? row.html_url.trim() : '';
+    items.push({repo: itemRepo, number, ref, reward, ecosystem, title, url});
+  }
+  const sliced = limit !== null ? items.slice(0, limit) : items;
+  return {protocol: WORK_PROTOCOL, origin, repo, limit, count: sliced.length, items: sliced};
+}
+
+export async function fetchWork({repo = null, limit = null, origin = DEFAULT_ORIGIN, fetchImpl} = {}) {
+  const cleanR = repo === null || repo === undefined ? null : cleanRepo(repo);
+  const cleanL = cleanWorkLimit(limit);
+  const base = cleanOrigin(origin);
+  const qs = [];
+  if (cleanR !== null) qs.push(`repo=${encodeURIComponent(cleanR)}`);
+  if (cleanL !== null) qs.push(`limit=${encodeURIComponent(String(cleanL))}`);
+  const url = `${base}/work.json${qs.length ? `?${qs.join('&')}` : ''}`;
+  const r = await requestJson(url, {fetchImpl});
+  if (r.status !== 200) httpFail(r.status, new URL(url).host, 'the work board');
+  if (!isObj(r.json) && !Array.isArray(r.json)) fail('invalid_response', 'gitbills.com answered without a JSON object or array.');
+  return normalizeWork(r.json, {origin: base, repo: cleanR, limit: cleanL});
+}
+
+export function formatWorkTerminal(w) {
+  const lines = [`GitBills work board (${w.count} open bill(s))`];
+  if (!w.items.length) {
+    lines.push('  No open bounty bills matched.');
+    return lines.join('\n');
+  }
+  for (const it of w.items) {
+    lines.push(`  ${it.ref || 'unknown'} | ${it.reward || '-'} | ${it.ecosystem || '-'} | ${it.title || '-'}`);
+    if (it.url) lines.push(`    ${it.url}`);
+  }
+  return lines.join('\n');
+}
+
+const mdCell = s => String(s || '-').replace(/[\r\n]+/g, ' ').replace(/\|/g, '\\|');
+export function formatWorkMarkdown(w) {
+  const lines = [
+    '| Bill | Reward | Ecosystem | Title | URL |',
+    '| --- | --- | --- | --- | --- |',
+  ];
+  if (!w.items.length) {
+    lines.push('| _none_ | - | - | No open bounty bills matched. | - |');
+    return lines.join('\n');
+  }
+  for (const it of w.items) {
+    lines.push(`| ${mdCell(it.ref || 'unknown')} | ${mdCell(it.reward)} | ${mdCell(it.ecosystem)} | ${mdCell(it.title)} | ${mdCell(it.url)} |`);
+  }
+  return lines.join('\n');
+}
+
 /** The online options from GITBILLS_ORIGIN, GITBILLS_GITHUB_API and GITHUB_TOKEN or GH_TOKEN. */
 export const remoteOptions = (env, fetchImpl) => ({origin: cleanOrigin(env.GITBILLS_ORIGIN), githubApi: cleanApiBase(env.GITBILLS_GITHUB_API),
   token: env.GITHUB_TOKEN || env.GH_TOKEN || null, fetchImpl});
