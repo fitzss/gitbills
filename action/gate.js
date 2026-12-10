@@ -4,10 +4,37 @@
 // It fails closed: a diff it cannot read in full blocks (unless on-too-large: review), the diff is pinned to the base
 // and head commits it reports, and the run fails when the pull request moves while it runs.
 import fs from 'node:fs';
+import path from 'node:path';
 import {evaluatePreflight, evaluatePolicy, parsePolicy, parseVouchedTd, lookupVouchedTd, parseVouchComment, requestJson,
   cleanApiBase, cleanRepo, cleanOrigin, mdCode, displayText, MAX_DIFF_BYTES, POLICY_MAX_BYTES, POLICY_REMEDIATIONS,
-  VOUCH_FILES, VERSION, GitBillsError, provePullRequest, createAttestationFromProof, formatAttestationTrailer,
-  generateIdentity} from '../src/index.js';
+  VOUCH_FILES, VERSION, UVX_COMMAND, GitBillsError, provePullRequest, createAttestationFromProof, formatAttestationTrailer,
+  createObservationFromProof, postObservation, generateIdentity, findExecutable} from '../src/index.js';
+
+/** Deterministically detect a repository's native test command offline (for prove-command: "auto"). */
+export function detectProveCommand(cwd, env = process.env) {
+  const dir = typeof cwd === 'string' && cwd.trim() ? cwd : process.cwd();
+  const has = name => { try { return fs.existsSync(path.join(dir, name)); } catch { return false; } };
+  if (has('package.json')) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+      const script = isObj(pkg?.scripts) && typeof pkg.scripts.test === 'string' ? pkg.scripts.test.trim() : '';
+      if (script && !/no test specified/i.test(script)) {
+        return {command: 'npm test', ecosystem: 'javascript'};
+      }
+    } catch { /* fall through */ }
+    if (has('test') || has('tests')) return {command: 'node --test', ecosystem: 'javascript'};
+  }
+  if (has('Cargo.toml')) return {command: 'cargo test', ecosystem: 'rust'};
+  if (has('go.mod')) return {command: 'go test ./...', ecosystem: 'go'};
+  if (has('pyproject.toml') || has('pytest.ini') || has('setup.cfg') || has('setup.py') || has('requirements.txt') || has('tests') || has('python/tests')) {
+    const pyTest = findExecutable('pytest', env);
+    if (pyTest) return {command: 'pytest -q', ecosystem: 'python'};
+    const testDir = has('python/tests') ? 'python/tests' : 'tests';
+    const pyPrefix = has('python/src') ? 'PYTHONPATH=python/src ' : (has('python') ? 'PYTHONPATH=python ' : '');
+    return {command: `${pyPrefix}python3 -m unittest discover -s ${testDir}`, ecosystem: 'python'};
+  }
+  return null;
+}
 
 export const MARKER = '<!-- gitbills-pr-gate -->';
 export const STATUS_CONTEXT = 'gitbills/pr-gate';
@@ -153,7 +180,7 @@ function policyFromFiles(rules, pr, files, {title, body, policyPath, requireLink
 }
 
 function summaryMarkdown({repo, number, origin, report, standing, effective, verdict, extra, vouchSource, scanned,
-  proveSummary = null, proveRan = false, proveVerdict = 'not_run'}) {
+  proveSummary = null, proveRan = false, proveVerdict = 'not_run', proveDiag = null, observationId = '', passportUrl = ''}) {
   const safeRepo = cleanRepo(repo);
   if (!Number.isSafeInteger(number) || number < 1) throw new GitBillsError('invalid_input', 'PR number must be a positive integer.');
   const safeOrigin = cleanOrigin(origin);
@@ -194,11 +221,23 @@ function summaryMarkdown({repo, number, origin, report, standing, effective, ver
     lines.push('');
   } else if (scanned) lines.push('No findings above info: the 14 security rules, the slop heuristics and the AGENTS.md policy all pass.', '');
   if (proveSummary) {
+    const obsBit = observationId ? ` | Observatory [\`${observationId}\`](${safeOrigin}/tx/${observationId})` : '';
     lines.push(
-      `**Verified Execution Proof:** \`proven\` (\`${proveSummary.attestation_id}\` by \`@${proveSummary.attester_handle}\`, fail-before exit ${proveSummary.fail_before_exit} -> pass-after exit ${proveSummary.pass_after_exit})`,
+      `**Verified Execution Proof:** \`proven\` (\`FAIL -> PASS\`, \`${proveSummary.attestation_id}\` by \`@${proveSummary.attester_handle}\`, fail-before exit ${proveSummary.fail_before_exit} -> pass-after exit ${proveSummary.pass_after_exit}${obsBit})`,
       `\`${proveSummary.trailer}\``,
       '',
     );
+  } else if (proveVerdict === 'tautological_test') {
+    const cmdText = proveDiag?.command ? ` -- ${proveDiag.command}` : '';
+    const obsBit = observationId ? ` | Observatory [\`${observationId}\`](${safeOrigin}/tx/${observationId})` : '';
+    lines.push(
+      `> **TAUTOLOGICAL TEST BLOCKED (\`PASS -> PASS\`):** The PR's new or modified test files **already passed on the base commit** (\`fail-before exit 0 -> pass-after exit 0\`${obsBit}).`,
+      `> A test that passes without your fix does not prove the bug is fixed. Update the test to fail on \`base\` first, then verify locally with \`${UVX_COMMAND} prove${cmdText}\`.`,
+      '',
+    );
+  }
+  if (passportUrl && standing.login) {
+    lines.push(`**Author Credibility Passport:** [\`@${standing.login}\` on GitBills](${passportUrl})`, '');
   }
   if ((effective === 'newcomer' || effective === 'bot') && standing.head) {
     lines.push(`Not vouched for yet: a maintainer who has read commit [\`${head}\`](${commitLink(safeRepo, number, standing.head)}) can fast-track it by commenting \`/gitbills vouch ${standing.head}\`.`, '');
@@ -245,6 +284,16 @@ export async function runAction({env = process.env, fetchImpl = globalThis.fetch
     throw new GitBillsError('invalid_input', 'fail-on-tautological must be true or false.');
   }
   const failOnTautological = rawFailOnTautological === 'true';
+  const rawFailOnFixFailed = (env.GITBILLS_FAIL_ON_FIX_FAILED || 'false').trim().toLowerCase();
+  if (!['true', 'false'].includes(rawFailOnFixFailed)) {
+    throw new GitBillsError('invalid_input', 'fail-on-fix-failed must be true or false.');
+  }
+  const failOnFixFailed = rawFailOnFixFailed === 'true';
+  const rawPublishProof = (env.GITBILLS_PUBLISH_PROOF || 'false').trim().toLowerCase();
+  if (!['true', 'false'].includes(rawPublishProof)) {
+    throw new GitBillsError('invalid_input', 'publish-proof must be true or false.');
+  }
+  const publishProof = rawPublishProof === 'true';
   const rawRequireLinkedIssue = (env.GITBILLS_REQUIRE_LINKED_ISSUE || 'false').trim().toLowerCase();
   if (!['true', 'false'].includes(rawRequireLinkedIssue)) {
     throw new GitBillsError('invalid_input', 'require-linked-issue must be true or false.');
@@ -460,65 +509,132 @@ export async function runAction({env = process.env, fetchImpl = globalThis.fetch
   }
 
   const prBadgeUrl = `${origin}/badge/pr/${repo}/${number}.svg`;
+  const passportUrl = author ? `${origin}/${encodeURIComponent(author)}` : '';
   let proveVerdict = 'not_run';
   let attestationId = '';
   let attestationTrailer = '';
+  let observationId = '';
+  let detectedProveCommand = '';
   let proveSummary = null;
+  let proveDiag = null;
   let proveRan = false;
 
   if (proveCommand && now === headSha) {
     const headRepoFull = isObj(pr.head) && isObj(pr.head.repo) && typeof pr.head.repo.full_name === 'string'
       ? pr.head.repo.full_name : '';
     const isFork = !headRepoFull || headRepoFull.toLowerCase() !== repo.toLowerCase();
-    if (isFork && !allowForkProve) {
+    const isPublicRepo = isObj(pr.base) && isObj(pr.base.repo) && pr.base.repo.private === false;
+    if (isFork && eventName === 'pull_request_target') {
+      proveVerdict = 'refused_pull_request_target_fork';
+      extra.push('Refused to execute untrusted fork PR tests under `pull_request_target` (secret exfiltration protection). Run `prove-command` in a separate `on: [pull_request]` job with read-only permissions.');
+      log('::warning title=GitBills Security Guard::Refused to execute fork PR prove-command under pull_request_target; move prove-command to an on: [pull_request] workflow.');
+    } else if (isFork && !allowForkProve) {
       proveVerdict = 'skipped_fork';
-      extra.push('Execution proof (`prove-command`) skipped on external fork pull request for RCE protection (set `allow-fork-prove: \'true\'` only in an isolated sandbox).');
+      extra.push('Execution proof (`prove-command`) skipped on external fork pull request for RCE protection (set `allow-fork-prove: \'true\'` only in an isolated `on: [pull_request]` sandbox).');
     } else {
-      proveRan = true;
-      const proof = await proveImpl({
-        cwd: env.GITBILLS_PROVE_CWD || env.GITHUB_WORKSPACE || process.cwd(),
-        base: baseSha,
-        head: headSha,
-        shellCommand: proveCommand,
-        timeout: proveTimeout,
-        sandbox,
-        repo,
-        env,
-      });
-      proveVerdict = isObj(proof) && typeof proof.verdict === 'string' && /^[\x21-\x7e]{1,48}$/.test(proof.verdict)
-        ? proof.verdict : 'failed';
-      if (isObj(proof) && proof.verdict === 'proven') {
+      const proveCwd = env.GITBILLS_PROVE_CWD || env.GITHUB_WORKSPACE || process.cwd();
+      let resolvedCmd = proveCommand;
+      let detectedEcosystem = undefined;
+      if (proveCommand.toLowerCase() === 'auto') {
+        const det = detectProveCommand(proveCwd, env);
+        if (!det) {
+          proveVerdict = 'no_test_runner_detected';
+          extra.push('`prove-command: auto` found no standard test runner (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`); pass an explicit `prove-command`.');
+          resolvedCmd = '';
+        } else {
+          resolvedCmd = det.command;
+          detectedEcosystem = det.ecosystem;
+        }
+      }
+      detectedProveCommand = resolvedCmd;
+      if (resolvedCmd) {
+        proveRan = true;
+        proveDiag = {command: resolvedCmd, ecosystem: detectedEcosystem};
+        const proof = await proveImpl({
+          cwd: proveCwd,
+          base: baseSha,
+          head: headSha,
+          shellCommand: resolvedCmd,
+          timeout: proveTimeout,
+          sandbox,
+          repo,
+          env,
+        });
+        proveVerdict = isObj(proof) && typeof proof.verdict === 'string' && /^[\x21-\x7e]{1,48}$/.test(proof.verdict)
+          ? proof.verdict : 'failed';
         const rawKey = (env.GITBILLS_SIGNING_KEY || '').trim();
         const rawHandle = (env.GITBILLS_SIGNER_HANDLE || '').trim().replace(/^@/, '') || 'gh-actions-runner';
         const network = (env.GITBILLS_NETWORK || '').trim() || 'valun-testnet-1';
-        const signer = rawKey
-          ? {secret_key: rawKey, handle: rawHandle, network}
-          : generateIdentity({handle: rawHandle, network});
-        const att = createAttestationFromProof({...proof, test_command: proof.test_command ?? proveCommand}, signer, {
-          attester_handle: rawHandle,
-          repo,
-          pr_number: number,
-          network,
-        });
-        const fullTrailer = formatAttestationTrailer(att);
-        const singleLineTrailer = fullTrailer.split('\n').find(l => l.startsWith('GitBills-Attestation: '))
-          ?? fullTrailer.replace(/[\r\n]+/g, ' ');
-        proveVerdict = 'proven';
-        attestationId = att.attestation_id;
-        attestationTrailer = singleLineTrailer;
-        proveSummary = {
-          verdict: 'proven',
-          attestation_id: att.attestation_id,
-          attester_handle: att.attester_handle,
-          fail_before_exit: att.fail_before_exit,
-          pass_after_exit: att.pass_after_exit,
-          trailer: singleLineTrailer,
+        let signer = null;
+        const getSigner = () => {
+          if (!signer) signer = rawKey ? {secret_key: rawKey, handle: rawHandle, network} : generateIdentity({handle: rawHandle, network});
+          return signer;
         };
-      } else if (proveVerdict === 'tautological_test' && failOnTautological) {
-        extra.push('Execution proof (`prove-command`) returned `tautological_test` (test passed before the fix): blocked by `fail-on-tautological`.');
-        if (!verdict.startsWith('blocked_')) verdict = 'blocked_slop';
-      } else {
-        extra.push(`Execution proof (\`prove-command\`) finished with verdict ${mdCode(proveVerdict, 40)} (no attestation signed).`);
+        if (isObj(proof) && proof.verdict === 'proven') {
+          const att = createAttestationFromProof({...proof, test_command: proof.test_command ?? resolvedCmd}, getSigner(), {
+            attester_handle: rawHandle,
+            repo,
+            pr_number: number,
+            network,
+          });
+          const fullTrailer = formatAttestationTrailer(att);
+          const singleLineTrailer = fullTrailer.split('\n').find(l => l.startsWith('GitBills-Attestation: '))
+            ?? fullTrailer.replace(/[\r\n]+/g, ' ');
+          proveVerdict = 'proven';
+          attestationId = att.attestation_id;
+          attestationTrailer = singleLineTrailer;
+          proveSummary = {
+            verdict: 'proven',
+            attestation_id: att.attestation_id,
+            attester_handle: att.attester_handle,
+            fail_before_exit: att.fail_before_exit,
+            pass_after_exit: att.pass_after_exit,
+            trailer: singleLineTrailer,
+          };
+        } else if (proveVerdict === 'tautological_test' && failOnTautological) {
+          extra.push('Execution proof (`prove-command`) returned `tautological_test` (test passed before the fix): blocked by `fail-on-tautological`.');
+          if (!verdict.startsWith('blocked_')) verdict = 'blocked_slop';
+        } else if (proveVerdict === 'fix_failed' && failOnFixFailed) {
+          extra.push('Execution proof (`prove-command`) returned `fix_failed` (tests failed on HEAD): blocked by `fail-on-fix-failed`.');
+          if (!verdict.startsWith('blocked_')) verdict = 'blocked_slop';
+        } else {
+          extra.push(`Execution proof (\`prove-command\`) finished with verdict ${mdCode(proveVerdict, 40)} (no attestation signed).`);
+        }
+
+        // Opt-in Federated Passport Minting: strictly PUBLIC repositories only (hard fail-closed private repo guard).
+        if (publishProof) {
+          if (!isPublicRepo) {
+            log('GitBills PR Gate: publish-proof skipped (private or non-public repository; zero data uploaded).');
+          } else if (isObj(proof) && ['proven', 'tautological_test', 'fix_failed'].includes(proof.verdict)) {
+            try {
+              const obs = createObservationFromProof({...proof, test_command: proof.test_command ?? resolvedCmd}, getSigner(), {
+                observer_handle: rawHandle,
+                repo,
+                pr_number: number,
+                ecosystem: detectedEcosystem,
+                network,
+              });
+              await postObservation(obs, {origin, fetchImpl});
+              observationId = obs.observation_id;
+              if (proof.verdict === 'proven' && author) {
+                await requestJson(`${origin}/pilot/v1/gitbills/work/submit`, {
+                  method: 'POST',
+                  fetchImpl,
+                  timeoutMs: 15_000,
+                  headers: {'content-type': 'application/json', accept: 'application/json'},
+                  body: JSON.stringify({
+                    pr_url: `https://github.com/${repo}/pull/${number}`,
+                    contributor_login: author,
+                    observation_id: obs.observation_id,
+                    commit_sha: headSha,
+                  }),
+                });
+              }
+            } catch (pubErr) {
+              log(`GitBills PR Gate: publish-proof warning (${pubErr instanceof Error ? pubErr.message : String(pubErr)}).`);
+            }
+          }
+        }
       }
     }
   }
@@ -528,7 +644,7 @@ export async function runAction({env = process.env, fetchImpl = globalThis.fetch
 
   const summary = summaryMarkdown({
     repo, number, origin, report, standing, effective, verdict, extra, vouchSource, scanned: !tooLarge,
-    proveSummary, proveRan, proveVerdict,
+    proveSummary, proveRan, proveVerdict, proveDiag, observationId, passportUrl,
   });
   if (env.GITHUB_STEP_SUMMARY) appendSafeFile(env.GITHUB_STEP_SUMMARY, `${summary}\n`, 'GITHUB_STEP_SUMMARY');
   if (env.GITHUB_OUTPUT) {
@@ -545,6 +661,9 @@ export async function runAction({env = process.env, fetchImpl = globalThis.fetch
       `prove-verdict=${proveVerdict}`,
       `attestation-id=${attestationId}`,
       `attestation-trailer=${attestationTrailer}`,
+      `observation-id=${observationId}`,
+      `passport-url=${passportUrl}`,
+      `detected-prove-command=${detectedProveCommand}`,
     ].join('\n') + '\n', 'GITHUB_OUTPUT');
   }
   if (now !== headSha) {

@@ -39,7 +39,7 @@ inputs:
     required: false
     default: ""
   prove-command:
-    description: "Optional test command to run a two-worktree FAIL->PASS execution proof on a local checkout and emit a signed GitBills-Attestation commit trailer (default: empty, zero-checkout API mode)."
+    description: "Optional test command (or 'auto' to detect npm/node/pytest/unittest/cargo/go) to run a two-worktree FAIL->PASS execution proof on a local checkout (default: empty, zero-checkout API mode)."
     required: false
     default: ""
   prove-timeout:
@@ -58,6 +58,14 @@ inputs:
     description: "Fail the PR gate if prove-command returns tautological_test (the test passed before the fix)."
     required: false
     default: "true"
+  fail-on-fix-failed:
+    description: "Fail the PR gate if prove-command returns fix_failed (tests failed on HEAD)."
+    required: false
+    default: "false"
+  publish-proof:
+    description: "Opt-in: publish signed FAIL->PASS observation (gbo_...) & credit the author's Credibility Passport on gitbills.com. Public repositories only (strictly refused on private repos; default: false)."
+    required: false
+    default: "false"
   require-linked-issue:
     description: "Require a linked issue reference (#123 or GitHub /issues/123) in the PR title or body (emits missing_linked_issue policy violation if absent)."
     required: false
@@ -97,6 +105,15 @@ outputs:
   attestation-trailer:
     description: "Single-line signed GitBills-Attestation commit trailer when prove-verdict is proven"
     value: ${{ steps.gate.outputs.attestation-trailer }}
+  observation-id:
+    description: "Signed gitbills-observation/1 ID (gbo_...) when publish-proof is enabled on a public repository"
+    value: ${{ steps.gate.outputs.observation-id }}
+  passport-url:
+    description: "Author's portable GitBills Credibility Passport URL"
+    value: ${{ steps.gate.outputs.passport-url }}
+  detected-prove-command:
+    description: "Resolved test command when prove-command is set (including auto-detection)"
+    value: ${{ steps.gate.outputs.detected-prove-command }}
 
 runs:
   using: "composite"
@@ -118,4 +135,6 @@ runs:
         GITBILLS_ALLOW_FORK_PROVE: ${{ inputs.allow-fork-prove }}
         GITBILLS_SANDBOX: ${{ inputs.sandbox }}
         GITBILLS_FAIL_ON_TAUTOLOGICAL: ${{ inputs.fail-on-tautological }}
+        GITBILLS_FAIL_ON_FIX_FAILED: ${{ inputs.fail-on-fix-failed }}
+        GITBILLS_PUBLISH_PROOF: ${{ inputs.publish-proof }}
         GITBILLS_REQUIRE_LINKED_ISSUE: ${{ inputs.require-linked-issue }}

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.16.0
+
+- **Anti-Tautology `FAIL -> PASS` GitHub Action (`prove-command: auto`)**: Auto-detects `npm test` / `node --test` / `pytest` / `unittest` / `cargo test` / `go test ./...` offline across public and private repos, blocks tautological `PASS -> PASS` tests with clear diagnostic callouts, and adds optional `fail-on-fix-failed`.
+- **Hard Fail-Closed Fork RCE Guard**: Refuses to run untrusted fork `prove-command` under `pull_request_target` (`refused_pull_request_target_fork`) even if `allow-fork-prove` is set.
+- **Opt-In Federated Credibility Passport Minting (`publish-proof: true`)**: Public repos only (strictly refused fail-closed on private repos with zero outbound traffic) can publish signed `gbo_...` observations and credit the author's Credibility Passport automatically.
+- **Live Dogfooding**: Added `.github/workflows/anti-tautology.yml` running `prove-command: auto` on every PR to `fitzss/gitbills`.
+
 ## 0.15.0
 - Added `gitbills submit-work` CLI (`--pr`, `--login`, `--bill-id`, `--issue-url`, `--obs`, `--sha`, `--summary`, `--json`, `--markdown`) and `gitbills_submit_work_proof` 25th stdio MCP tool with full Node/Python parity (PR #41 by `@foredstudio`, closing #40).
 - Extended release workflow npm propagation poll to 10 minutes before Official MCP Registry publish.

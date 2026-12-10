@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {runAction, cleanText, MARKER, STATUS_CONTEXT} from '../action/gate.js';
+import {runAction, cleanText, detectProveCommand, MARKER, STATUS_CONTEXT} from '../action/gate.js';
 
 const HEAD = 'c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00';
 const NEWER = 'feed0000feed0000feed0000feed0000feed0000';
@@ -16,18 +16,24 @@ const fileDiff = (p, lines) => [`diff --git a/${p} b/${p}`, 'new file mode 10064
   `@@ -0,0 +1,${lines.length} @@`, ...lines.map(l => `+${l}`), ''].join('\n');
 
 function fakeGithub({diff, author = 'newbie', assoc = 'FIRST_TIME_CONTRIBUTOR', files = {}, comments = [], post = 201, diffStatus = 200,
-  title = 'feat: add thing', body = 'Closes #3', changedFiles = null, additions = 1, deletions = 0, listed = null, perms = {}, heads = [HEAD]}) {
+  title = 'feat: add thing', body = 'Closes #3', changedFiles = null, additions = 1, deletions = 0, listed = null, perms = {}, heads = [HEAD],
+  headRepo = 'octo/repo', isPrivate = false, gitbillsResponses = null}) {
   const calls = [];
   let prReads = 0;
   const fetch = async (url, opts = {}) => {
     const u = new URL(url);
     const method = opts.method ?? 'GET';
-    calls.push({method, path: `${u.pathname}${u.search}`, body: opts.body ?? null, auth: opts.headers?.authorization ?? null});
+    calls.push({method, host: u.host, path: `${u.pathname}${u.search}`, body: opts.body ?? null, auth: opts.headers?.authorization ?? null});
     const json = (status, b) => new Response(JSON.stringify(b), {status, headers: {'content-type': 'application/json'}});
+    if (u.host !== 'api.github.com') {
+      if (typeof gitbillsResponses === 'function') return gitbillsResponses(u, opts, json);
+      return json(201, {ok: true, observation: {observation_id: 'gbo_1111222233334444'}, claim: {claim_id: 'gbwc_1111222233334444', status: 'proven'}});
+    }
     if (u.pathname === '/repos/octo/repo/pulls/7') {
       const head = heads[Math.min(prReads++, heads.length - 1)];
       return json(200, {number: 7, title, body, user: {login: author, type: author.endsWith('[bot]') ? 'Bot' : 'User'}, author_association: assoc,
-        head: {sha: head}, base: {ref: 'main', sha: BASE}, changed_files: changedFiles ?? (diff.match(/^diff --git /gm) ?? []).length, additions, deletions});
+        head: {sha: head, repo: headRepo ? {full_name: headRepo} : null}, base: {ref: 'main', sha: BASE, repo: {full_name: 'octo/repo', private: isPrivate}},
+        changed_files: changedFiles ?? (diff.match(/^diff --git /gm) ?? []).length, additions, deletions});
     }
     const compare = /^\/repos\/octo\/repo\/compare\/([0-9a-f]{40})\.\.\.([0-9a-f]{40})$/.exec(u.pathname);
     if (compare) {
@@ -68,7 +74,7 @@ function setup({event = null, extraEnv = {}} = {}) {
 async function go(gh, opts = {}) {
   const {env, read} = setup(opts);
   const logs = [];
-  const code = await runAction({env, fetchImpl: gh.fetch, log: s => logs.push(s)});
+  const code = await runAction({env, fetchImpl: gh.fetch, ...(opts.proveImpl ? {proveImpl: opts.proveImpl} : {}), log: s => logs.push(s)});
   return {code, logs: logs.join('\n'), summary: read('summary.md'), output: read('output.txt')};
 }
 const commented = gh => gh.calls.some(c => c.method !== 'GET' && c.path.includes('/comments'));
@@ -470,4 +476,120 @@ test('bin/gitbills-action.js runs the gate as a process against an API server an
   } finally {
     server.close();
   }
+});
+
+test('W116: detectProveCommand deterministically detects npm, node, cargo, go, python, and empty dirs offline', () => {
+  const mk = () => fs.mkdtempSync(path.join(os.tmpdir(), 'gitbills-det-'));
+  const dNode = mk();
+  fs.writeFileSync(path.join(dNode, 'package.json'), JSON.stringify({scripts: {test: 'node --test'}}));
+  assert.deepEqual(detectProveCommand(dNode), {command: 'npm test', ecosystem: 'javascript'});
+
+  const dStub = mk();
+  fs.writeFileSync(path.join(dStub, 'package.json'), JSON.stringify({scripts: {test: 'echo "Error: no test specified" && exit 1'}}));
+  fs.mkdirSync(path.join(dStub, 'test'));
+  assert.deepEqual(detectProveCommand(dStub), {command: 'node --test', ecosystem: 'javascript'});
+
+  const dRust = mk();
+  fs.writeFileSync(path.join(dRust, 'Cargo.toml'), '[package]\nname = "demo"\n');
+  assert.deepEqual(detectProveCommand(dRust), {command: 'cargo test', ecosystem: 'rust'});
+
+  const dGo = mk();
+  fs.writeFileSync(path.join(dGo, 'go.mod'), 'module example.com/demo\n');
+  assert.deepEqual(detectProveCommand(dGo), {command: 'go test ./...', ecosystem: 'go'});
+
+  const dPy = mk();
+  fs.writeFileSync(path.join(dPy, 'pyproject.toml'), '[project]\nname = "demo"\n');
+  const pyDet = detectProveCommand(dPy, {PATH: ''});
+  assert.equal(pyDet.ecosystem, 'python');
+  assert.match(pyDet.command, /unittest discover/);
+
+  const dEmpty = mk();
+  assert.equal(detectProveCommand(dEmpty), null);
+});
+
+test('W116 security guard: fork PR prove-command is ALWAYS refused under pull_request_target even if allow-fork-prove=true', async () => {
+  let ran = false;
+  const gh = fakeGithub({diff: CLEAN, headRepo: 'attacker/repo'});
+  const r = await go(gh, {
+    extraEnv: {
+      GITHUB_EVENT_NAME: 'pull_request_target',
+      GITBILLS_PROVE_COMMAND: 'npm test',
+      GITBILLS_ALLOW_FORK_PROVE: 'true',
+    },
+    proveImpl: async () => { ran = true; return {verdict: 'proven'}; },
+  });
+  assert.equal(ran, false, 'proveImpl must NEVER execute on a fork under pull_request_target');
+  assert.match(r.output, /^prove-verdict=refused_pull_request_target_fork$/m);
+  assert.match(r.logs, /GitBills Security Guard/);
+  assert.match(r.summary, /Refused to execute untrusted fork PR tests under `pull_request_target`/);
+});
+
+test('W116 anti-tautology: prove-command=auto blocks tautological_test with clear diagnostic callout and supports fail-on-fix-failed', async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gitbills-auto-'));
+  fs.writeFileSync(path.join(cwd, 'package.json'), JSON.stringify({scripts: {test: 'node --test'}}));
+  const gh = fakeGithub({diff: CLEAN});
+  const rTaut = await go(gh, {
+    extraEnv: {GITBILLS_PROVE_COMMAND: 'auto', GITBILLS_PROVE_CWD: cwd, GITBILLS_FAIL_ON_TAUTOLOGICAL: 'true'},
+    proveImpl: async opts => {
+      assert.equal(opts.shellCommand, 'npm test');
+      return {
+        protocol: 'gitbills-proof/1', verdict: 'tautological_test', base_sha: BASE, head_sha: HEAD,
+        diff_sha256: 'a'.repeat(64), test_files: ['test/a.test.js'], test_command: 'npm test',
+        sandbox_mode: 'worktree', fail_before: {exit_code: 0, timed_out: false}, pass_after: {exit_code: 0, timed_out: false},
+        preflight: {risk_grade: 'A'},
+      };
+    },
+  });
+  assert.equal(rTaut.code, 1);
+  assert.match(rTaut.output, /^verdict=blocked_slop$/m);
+  assert.match(rTaut.output, /^prove-verdict=tautological_test$/m);
+  assert.match(rTaut.output, /^detected-prove-command=npm test$/m);
+  assert.match(rTaut.summary, /TAUTOLOGICAL TEST BLOCKED/);
+
+  const gh2 = fakeGithub({diff: CLEAN});
+  const rFail = await go(gh2, {
+    extraEnv: {GITBILLS_PROVE_COMMAND: 'npm test', GITBILLS_FAIL_ON_FIX_FAILED: 'true'},
+    proveImpl: async () => ({protocol: 'gitbills-proof/1', verdict: 'fix_failed'}),
+  });
+  assert.equal(rFail.code, 1);
+  assert.match(rFail.output, /^verdict=blocked_slop$/m);
+  assert.match(rFail.output, /^prove-verdict=fix_failed$/m);
+});
+
+test('W116 publish-proof: strictly refuses private repos (0 outbound calls) and mints Passport + gbo_ observation on public repos', async () => {
+  const proofObj = {
+    protocol: 'gitbills-proof/1', verdict: 'proven', base_sha: BASE, head_sha: HEAD,
+    diff_sha256: 'b'.repeat(64), test_files: ['test/a.test.js'], test_command: 'npm test',
+    sandbox_mode: 'bwrap-no-net', fail_before: {exit_code: 1, timed_out: false}, pass_after: {exit_code: 0, timed_out: false},
+    preflight: {risk_grade: 'A'},
+  };
+  // 1. Private repo -> ZERO outbound calls to gitbills.com even when publish-proof=true!
+  const ghPriv = fakeGithub({diff: CLEAN, isPrivate: true});
+  const rPriv = await go(ghPriv, {
+    extraEnv: {GITBILLS_PROVE_COMMAND: 'npm test', GITBILLS_PUBLISH_PROOF: 'true'},
+    proveImpl: async () => proofObj,
+  });
+  assert.equal(rPriv.code, 0, rPriv.logs);
+  assert.equal(ghPriv.calls.filter(c => c.host !== 'api.github.com').length, 0, 'private repo must NEVER phone home');
+  assert.match(rPriv.logs, /publish-proof skipped \(private or non-public repository/);
+  assert.match(rPriv.output, /^observation-id=$/m);
+
+  // 2. Public repo -> signs gbo_ observation, posts to /observatory/observations & /work/submit, emits observation-id & passport-url!
+  const ghPub = fakeGithub({diff: CLEAN, isPrivate: false, author: 'chimaken'});
+  const rPub = await go(ghPub, {
+    extraEnv: {GITBILLS_PROVE_COMMAND: 'npm test', GITBILLS_PUBLISH_PROOF: 'true'},
+    proveImpl: async () => proofObj,
+  });
+  assert.equal(rPub.code, 0, rPub.logs);
+  const obsCall = ghPub.calls.find(c => c.path === '/pilot/v1/gitbills/observations');
+  const workCall = ghPub.calls.find(c => c.path === '/pilot/v1/gitbills/work/submit');
+  assert.ok(obsCall, 'public repo posts signed gbo_ observation');
+  assert.ok(workCall, 'public repo credits author Credibility Passport via /work/submit');
+  const subBody = JSON.parse(workCall.body);
+  assert.equal(subBody.contributor_login, 'chimaken');
+  assert.match(subBody.observation_id, /^gbo_[0-9a-f]{16}$/);
+  assert.match(rPub.output, /^observation-id=gbo_[0-9a-f]{16}$/m);
+  assert.match(rPub.output, /^passport-url=https:\/\/gitbills\.com\/chimaken$/m);
+  assert.match(rPub.summary, /Author Credibility Passport/);
+  assert.match(rPub.summary, /\*\*Verified Execution Proof:\*\* `proven` \(`FAIL -> PASS`/);
 });

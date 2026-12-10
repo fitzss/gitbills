@@ -18,8 +18,41 @@ jobs:
     if: github.event_name != 'issue_comment' || (github.event.issue.pull_request && contains(github.event.comment.body, ' vouch '))
     runs-on: ubuntu-latest
     steps:
-      - uses: fitzss/gitbills@<40-hex commit of v0.15.0>   # v0.15.0
+      - uses: fitzss/gitbills@<40-hex commit of v0.16.0>   # v0.16.0
 ```
+
+## Anti-Tautology `FAIL -> PASS` CI Gate (Public & Private Repos)
+
+Stop AI coding agents (and humans) from merging tautological tests that pass on `main` without fixing the bug.
+Run `prove-command: auto` in a standard `on: [pull_request]` job (read-only token, zero secrets exposed, works on **private startup repos** with zero code leaving your GitHub runner):
+
+```yaml
+# .github/workflows/gitbills-prove.yml
+name: GitBills Anti-Tautology Gate
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  anti-tautology:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Install your project's dependencies (npm ci / pip install -e . / etc.)
+      - uses: fitzss/gitbills@<40-hex commit of v0.16.0>   # v0.16.0
+        with:
+          prove-command: auto              # auto-detects npm/node/pytest/unittest/cargo/go
+          sandbox: auto                    # uses bwrap --unshare-net when available on Linux
+          fail-on-tautological: "true"     # blocks PASS->PASS tests before merge
+          publish-proof: "false"           # set "true" on public OSS repos to credit Credibility Passports
+```
+
+- **Hard Security Guard:** Even if `allow-fork-prove: "true"` is set, `fitzss/gitbills` **refuses to run untrusted fork PR tests under `pull_request_target`** (`refused_pull_request_target_fork`).
+- **Private Repo Guarantee:** `publish-proof` defaults to `"false"` and strictly refuses to upload anything whenever `pr.base.repo.private !== false`.
+- **Federated Credibility Passports (Public Repos):** Setting `publish-proof: "true"` on a public repo signs a `secp256k1` `gbo_...` observation and automatically credits the PR author's Credibility Passport on `https://gitbills.com/<login>`.
 
 ## Why `pull_request_target`, and how to keep it safe
 
@@ -90,12 +123,15 @@ login: after a rename, update it.
 | `vouch-file` | `.github/VOUCHED.td`, then `VOUCHED.td` | read from the base branch |
 | `require-vouch` | `false` | hold first-time contributors and unlisted bots for a maintainer vouch |
 | `pr-number` | | for `workflow_dispatch` runs |
-| `prove-command` | `""` | optional local test command to run a two-worktree `FAIL -> PASS` proof and sign a `GitBills-Attestation` trailer (empty keeps zero-checkout API mode) |
+| `prove-command` | `""` | optional local test command (or `auto` for npm/node/pytest/unittest/cargo/go) to run a two-worktree `FAIL -> PASS` proof and sign a `GitBills-Attestation` trailer (empty keeps zero-checkout API mode) |
 | `prove-timeout` | `120` | timeout in seconds for `prove-command` (1 to 600) |
-| `allow-fork-prove` | `false` | allow `prove-command` on external fork PRs (`false` skips fork PRs as `skipped_fork` for RCE protection) |
+| `allow-fork-prove` | `false` | allow `prove-command` on external fork PRs under `pull_request` (always refused under `pull_request_target` for RCE protection) |
 | `sandbox` | `auto` | sandbox mode for `prove-command`: `auto` (`bwrap --unshare-net` on Linux when available), `bwrap`, or `none` |
 | `fail-on-tautological` | `true` | fail the PR gate (`blocked_slop`) when `prove-command` returns `tautological_test` |
+| `fail-on-fix-failed` | `false` | fail the PR gate (`blocked_slop`) when `prove-command` returns `fix_failed` |
+| `publish-proof` | `false` | opt-in: publish signed `gbo_...` observation & credit author Credibility Passport on `gitbills.com` (public repos only; strictly refused on private repos) |
 | `require-linked-issue` | `false` | require a linked issue reference (`#123` or GitHub `/issues/123`) in the PR title or body (`missing_linked_issue`) |
 
 Outputs: `verdict`, `risk-grade`, `risk-score`, `slop-score` (`?` when the diff was too large to scan), `standing`,
-`head-sha`, `receipt-url`, `pr-badge-url`, `prove-verdict`, `attestation-id`, `attestation-trailer`. Annotations mark each critical, high and medium security finding on its line.
+`head-sha`, `receipt-url`, `pr-badge-url`, `prove-verdict`, `attestation-id`, `attestation-trailer`, `observation-id`,
+`passport-url`, `detected-prove-command`. Annotations mark each critical, high and medium security finding on its line.
