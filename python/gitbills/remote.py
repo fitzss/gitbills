@@ -23,7 +23,7 @@ from urllib.parse import quote, urlsplit
 from .preflight import DEFAULT_ORIGIN, clean_origin
 from .text import GitBillsError, decode_utf8, display_text, fail, js_num, md_code
 from .version import VERSION
-from .vouch import clean_login, clean_repo, vouch_command
+from .vouch import clean_login, clean_repo, parse_pr_ref, vouch_command
 
 DEFAULT_GITHUB_API = 'https://api.github.com'
 USER_AGENT = 'gitbills-cli/%s' % VERSION
@@ -849,6 +849,83 @@ def format_passport_markdown(p) -> str:
         p['verified_proofs_count'],
         p['merged_prs'],
     )
+
+
+
+SELF_VOUCH_PROTOCOL = 'gitbills-self-vouch/1'
+_CLEARING_TX_RE = re.compile(r'^[0-9a-f]{8,64}\Z')
+_HANDLE_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{1,31}\Z')
+
+
+def clean_clearing_tx(v) -> str:
+    if not isinstance(v, str) or not _CLEARING_TX_RE.match(v):
+        fail('invalid_field', 'clearing_tx_id must be 8 to 64 lowercase hexadecimal characters.')
+    return v
+
+
+def clean_self_vouch_handle(v):
+    if v is None:
+        return None
+    if not isinstance(v, str) or not _HANDLE_RE.match(v):
+        fail('invalid_field', 'handle must be 2 to 32 ASCII characters (letters, digits, ., _, -).')
+    return v
+
+
+def normalize_self_vouch(j, pr_ref: str, tx_id: str, login: str, handle=None, origin: str = DEFAULT_ORIGIN) -> dict:
+    """Normalize gitbills.com self-vouch JSON into gitbills-self-vouch/1 (src/remote.js normalizeSelfVouch)."""
+    j = j if _is_obj(j) else {}
+    sv_raw = j.get('self_vouch_id')
+    id_raw = j.get('id')
+    sv_id = (sv_raw.strip() if isinstance(sv_raw, str) and sv_raw.strip()
+             else id_raw.strip() if isinstance(id_raw, str) and id_raw.strip() else '')
+    tx_raw = j.get('tx_url')
+    tx_url = tx_raw if isinstance(tx_raw, str) and _SAFE_BADGE_URL_RE.match(tx_raw) else '%s/clearing/%s' % (origin, tx_id)
+    st_raw = j.get('short_tx')
+    short_tx = st_raw if isinstance(st_raw, str) and _CLEARING_TX_RE.match(st_raw) else tx_id[:16]
+    cm_raw = j.get('comment_line')
+    comment_line = cm_raw.strip() if isinstance(cm_raw, str) and cm_raw.strip() else 'GitBills-Clearing-Tx: %s' % short_tx
+    return {
+        'protocol': SELF_VOUCH_PROTOCOL,
+        'pr_ref': pr_ref,
+        'clearing_tx_id': tx_id,
+        'github_login': login,
+        'handle': handle,
+        'self_vouch_id': sv_id,
+        'tx_url': tx_url,
+        'short_tx': short_tx,
+        'comment_line': comment_line,
+    }
+
+
+def post_self_vouch(pr_ref, clearing_tx_id, github_login, handle=None, origin: str = DEFAULT_ORIGIN, opener=None) -> dict:
+    """Submit a zero-capital Suffolk self-vouch via POST ${origin}/pilot/v1/gitbills/self-vouch."""
+    pr_repo, pr_num = parse_pr_ref(pr_ref)
+    canonical_pr = '%s#%d' % (pr_repo, pr_num)
+    tx_id = clean_clearing_tx(clearing_tx_id)
+    login = clean_login(github_login)
+    clean_h = clean_self_vouch_handle(handle)
+    base = clean_origin(origin)
+    payload = {'pr_ref': canonical_pr, 'clearing_tx_id': tx_id, 'github_login': login}
+    if clean_h is not None:
+        payload['handle'] = clean_h
+    url = '%s/pilot/v1/gitbills/self-vouch' % base
+    r = request_json(url, method='POST', body=json.dumps(payload, separators=(',', ':')),
+                     headers={'content-type': 'application/json'}, opener=opener)
+    if r['status'] < 200 or r['status'] >= 300:
+        _http_fail(r['status'], urllib.parse.urlparse(url).netloc, 'self-vouch')
+    if not _is_obj(r['json']):
+        fail('invalid_response', 'gitbills.com answered without a JSON object.')
+    return normalize_self_vouch(r['json'], canonical_pr, tx_id, login, clean_h, base)
+
+
+def format_self_vouch_terminal(v) -> str:
+    """Terminal summary for a verified self-vouch (src/remote.js formatSelfVouchTerminal)."""
+    return '\n'.join([
+        'GitBills self-vouch: %s (@%s)' % (v['pr_ref'], v['github_login']),
+        '  Self-vouch ID: %s' % (v['self_vouch_id'] or 'pending'),
+        '  Tx URL: %s' % v['tx_url'],
+        '  Comment: %s' % v['comment_line'],
+    ])
 
 
 def remote_options(env) -> dict:

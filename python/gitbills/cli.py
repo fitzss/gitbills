@@ -63,8 +63,8 @@ from .hook import format_hook_terminal, hook_status, install_hook, uninstall_hoo
 from .preflight import MAX_BODY_CHARS, clean_origin, evaluate_preflight, format_preflight_terminal, render_agent_rule
 from .junit import format_preflight_junit
 from .sarif import serialize_preflight_sarif
-from .remote import (fetch_passport, fetch_receipt, fetch_remote_policy, fetch_standing, fetch_triage, fill_head_shas,
-                     format_passport_markdown, format_passport_terminal, format_receipt_markdown,
+from .remote import (clean_clearing_tx, clean_self_vouch_handle, fetch_passport, fetch_receipt, fetch_remote_policy, fetch_standing, fetch_triage, fill_head_shas,
+                     format_passport_markdown, format_passport_terminal, format_receipt_markdown, format_self_vouch_terminal, post_self_vouch,
                      format_receipt_terminal, format_server_policy, format_standing_markdown, format_standing_terminal,
                      format_triage_markdown, format_triage_terminal, remote_options)
 from .text import GitBillsError, ascii_json, decode_utf8, display_text, fail
@@ -83,6 +83,7 @@ Usage:
   gitbills vouch OWNER/REPO#N SHA [--scout] [--post]
   gitbills standing LOGIN [--json | --markdown]
   gitbills passport LOGIN [--markdown | --json]
+  gitbills self-vouch OWNER/REPO#N --tx HEX --login LOGIN [--handle H] [--origin URL] [--json]
   gitbills prove [--base REF] [--sandbox none|bwrap|auto] [--ro-bind DIR]... [--test-file PATH]... [--timeout SEC] [--json | --markdown] -- PROGRAM [ARGS...]
   gitbills attest [run | verify <FILE|-> | list] [--pr N|OWNER/REPO#N] [--trailer] [--post] [--json] [-- PROGRAM...]
   gitbills observatory [--verdict V] [--repo OWNER/REPO] [--agent SLUG] [--ecosystem LANG] [--house H] [--limit N] [--origin URL] [--json]
@@ -131,6 +132,7 @@ Sort the open queue on gitbills.com: Ready for review, Needs vouch (with /gitbil
 A pull request's commit-pinned GitBills receipt and badge Markdown.""",
     'vouch': """Usage: gitbills vouch OWNER/REPO#N SHA [--scout] [--post]
 The vouch comment for one exact 40-hex commit (short SHAs are refused); --post checks the head and posts it with gh.""",
+    'self-vouch': """Usage: gitbills self-vouch OWNER/REPO#N --tx <8..64hex> --login <github_login> [--handle H] [--origin URL] [--json]\n\nSubmit a zero-capital Suffolk self-vouch for a pull request.""",
     'passport': """Usage: gitbills passport LOGIN [--markdown | --json]
 Fetch a contributor's verified GitBills Credibility Passport and embeddable README shield.""",
     'standing': """Usage: gitbills standing LOGIN [--json | --markdown]
@@ -582,6 +584,35 @@ def _cmd_vouch(args, ctx):
         ctx['err']('gitbills vouch: gh pr comment failed for %s#%d' % (repo, number))
         return 1
     ctx['out']('Posted on %s#%d: %s' % (repo, number, command))
+    return 0
+
+
+def _cmd_self_vouch(args, ctx):
+    opts, pos = _parse_args(args, ['--tx', '--login', '--handle', '--origin'], ['--json'])
+    if opts.get('--help'):
+        ctx['out'](HELP['self-vouch'])
+        return 0
+    if len(pos) != 1:
+        _usage('name one pull request: gitbills self-vouch OWNER/REPO#N --tx HEX --login LOGIN')
+    if not opts.get('--tx'):
+        _usage('missing required --tx <8..64hex>')
+    if not opts.get('--login'):
+        _usage('missing required --login <github_login>')
+    pr_repo, pr_num = parse_pr_ref(pos[0])
+    tx_id = clean_clearing_tx(opts['--tx'])
+    login = clean_login(opts['--login'])
+    handle = clean_self_vouch_handle(opts['--handle']) if '--handle' in opts else None
+    o = _remote_opts(ctx)
+    origin = clean_origin(opts['--origin']) if '--origin' in opts else o['origin']
+    res = post_self_vouch(
+        pr_ref='%s#%d' % (pr_repo, pr_num),
+        clearing_tx_id=tx_id,
+        github_login=login,
+        handle=handle,
+        origin=origin,
+        opener=ctx['opener'],
+    )
+    ctx['out'](ascii_json(res) if opts.get('--json') else format_self_vouch_terminal(res))
     return 0
 
 
@@ -2400,7 +2431,7 @@ def _cmd_mcp(args, ctx):
 
 
 _COMMANDS = {'preflight': _cmd_preflight, 'policy': _cmd_policy, 'triage': _cmd_triage, 'receipt': _cmd_receipt,
-             'vouch': _cmd_vouch, 'standing': _cmd_standing, 'passport': _cmd_passport, 'prove': _cmd_prove, 'attest': _cmd_attest,
+             'vouch': _cmd_vouch, 'standing': _cmd_standing, 'passport': _cmd_passport, 'self-vouch': _cmd_self_vouch, 'prove': _cmd_prove, 'attest': _cmd_attest,
              'observatory': _cmd_observatory, 'observe': _cmd_observe, 'verify-request': _cmd_verify_request,
              'review': _cmd_review, 'house': _cmd_house, 'node': _cmd_node,
              'hook': _cmd_hook, 'id': _cmd_id, 'endorse': _cmd_endorse, 'bill': _cmd_bill, 'clear': _cmd_clear,

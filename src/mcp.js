@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import {VERSION} from './version.js';
 import {evaluatePreflight} from './preflight.js';
 import {parsePolicy} from './policy.js';
-import {cleanLogin} from './vouch.js';
+import {cleanLogin, parsePrRef} from './vouch.js';
 import {preflightCheckout} from './local.js';
 import {proveCheckout} from './prove.js';
 import {verifyEndorsementChain} from './endorse.js';
@@ -24,7 +24,7 @@ import {PEER_REVIEW_PROTOCOL, REVIEW_REQUEST_PROTOCOL, createPeerReview, createR
   fetchReviewRequests, postPeerReview, postReviewRequest, runAdversarialDiffReview, verifyPeerReview,
   verifyReviewRequest} from './review.js';
 import {fetchWorkerFeed, loadRepoCommandMap, runWorkerTick} from './worker.js';
-import {remoteOptions, fetchRemotePolicy, fetchTriage, fillHeadShas, fetchStanding, fetchPassport} from './remote.js';
+import {remoteOptions, fetchRemotePolicy, fetchTriage, fillHeadShas, fetchStanding, fetchPassport, cleanClearingTx, cleanSelfVouchHandle, postSelfVouch} from './remote.js';
 import {asciiJson, decodeUtf8, displayText, fail, GitBillsError} from './text.js';
 
 export const MCP_VERSIONS = Object.freeze(['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']);
@@ -299,6 +299,13 @@ export const MCP_TOOLS = [
   identity_file: str('For review: optional path to identity.json'),
   origin: str('Optional GitBills server origin URL'),
   network: str('For review: optional network identifier (default valun-testnet-1)')}, null, true, false),
+  tool('gitbills_self_vouch', 'Submit a zero-capital Suffolk self-vouch for a pull request (POST /pilot/v1/gitbills/self-vouch).',
+    {pr_ref: str('Pull request reference (OWNER/REPO#N)'),
+      clearing_tx_id: str('Suffolk clearing transaction ID (8 to 64 lowercase hex chars)'),
+      github_login: str('GitHub login of the PR author'),
+      handle: str('Optional contributor handle'),
+      origin: str('Optional GitBills server origin URL')},
+    ['pr_ref', 'clearing_tx_id', 'github_login'], true, false),
 ];
 const ABS_RE = process.platform === 'win32' ? /^[A-Za-z]:[\\/]/ : /^\//;
 const absDir = p => {
@@ -313,6 +320,21 @@ async function callTool(t, a, env, fetchImpl) {
   const one = (x, y) => { if ((v(x) === null) === (v(y) === null)) fail('invalid_field', `Pass ${x} or ${y}, one of the two.`); };
   if (t.name === 'gitbills_standing') return fetchStanding(cleanLogin(v('login')), o);
   if (t.name === 'gitbills_passport') return fetchPassport(cleanLogin(v('login')), {origin: o.origin, fetchImpl: o.fetchImpl});
+  if (t.name === 'gitbills_self_vouch') {
+    const pr = parsePrRef(v('pr_ref'));
+    const txId = cleanClearingTx(v('clearing_tx_id'));
+    const login = cleanLogin(v('github_login'));
+    const handle = cleanSelfVouchHandle(v('handle'));
+    const origin = v('origin') === null ? o.origin : cleanOrigin(v('origin'));
+    return postSelfVouch({
+      prRef: `${pr.repo}#${pr.number}`,
+      clearingTxId: txId,
+      githubLogin: login,
+      handle,
+      origin,
+      fetchImpl: o.fetchImpl,
+    });
+  }
   if (t.name === 'gitbills_verify_bill') {
     if (!Array.isArray(a.hops) || a.hops.length < 1 || a.hops.length > 32) {
       fail('invalid_field', 'hops must be an array of 1 to 32 hop objects.');
