@@ -136,7 +136,7 @@ class Wave98Tests(unittest.TestCase):
 
     def test_observations_all_verdicts_and_invariants(self):
         self.assertEqual(VERSION, '0.13.0')
-        self.assertEqual(len(MCP_TOOLS), 23)
+        self.assertEqual(len(MCP_TOOLS), 24)
         self.assertIs(MCP_SERVER_TOOLS, MCP_TOOLS)
         self.assertIs(observationStatement, observation_statement)
         self.assertIs(createObservationFromProof, create_observation_from_proof)
