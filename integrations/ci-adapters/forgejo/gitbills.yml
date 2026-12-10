@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 env:
-  GITBILLS_PIP_SPEC: "gitbills==0.14.0"
+  GITBILLS_PIP_SPEC: "gitbills==0.15.0"
 
 jobs:
   preflight:

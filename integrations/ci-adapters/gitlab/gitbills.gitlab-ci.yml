@@ -3,7 +3,7 @@
 # Release pin lives in one place: GITBILLS_PIP_SPEC.
 
 variables:
-  GITBILLS_PIP_SPEC: "gitbills==0.14.0"
+  GITBILLS_PIP_SPEC: "gitbills==0.15.0"
 
 gitbills-preflight:
   image: python:3.12-slim

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.0
+- Added `gitbills submit-work` CLI (`--pr`, `--login`, `--bill-id`, `--issue-url`, `--obs`, `--sha`, `--summary`, `--json`, `--markdown`) and `gitbills_submit_work_proof` 25th stdio MCP tool with full Node/Python parity (PR #41 by `@foredstudio`, closing #40).
+- Extended release workflow npm propagation poll to 10 minutes before Official MCP Registry publish.
+
 ## 0.14.0
 - Added `gitbills post-bounty` CLI and `gitbills_post_bounty` 24th stdio MCP tool for permissionless cross-repo issue syndication onto `/work`, with full Node/Python parity (PR #38 by `@foredstudio`).
 - Added TypeScript / Vitest & Jest proof vectors and Node/Python parity tests to `gitbills prove` (PR #37 by `@foredstudio`).
