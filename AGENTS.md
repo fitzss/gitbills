@@ -13,6 +13,10 @@ Notes for coding agents working on gitbills.
 - The release pins (`src/version.js`, `python/gitbills/version.py`, the hook's `PIN`, `install.sh`'s default) name one
   version; a release bumps them together with `package.json`, `pyproject.toml`, `server.json` (the MCP Registry entry) and
   `extension/manifest.json`.
+- Remote MCP & Credibility Passports: `.mcp.json` and `.vscode/mcp.json` pre-wire `https://gitbills.com/mcp` ($0, zero
+  API key). Call `gitbills_list_bounties` (or open `https://gitbills.com/work`) to discover open verified issues across
+  repos; every merged PR with a verified FAIL -> PASS proof updates your Credibility Passport at
+  `https://gitbills.com/<your-github-login>` and unlocks permanent 0-bond auto-vouching after 2 proven PRs.
 
 ## Pull requests from agents
 - Preflight: run `npx --yes github:fitzss/gitbills#v0.16.0 preflight --markdown` and paste its receipt into the PR body.
