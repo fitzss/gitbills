@@ -213,10 +213,10 @@ formatWorkerRunTerminal = format_worker_run_terminal
 formatNodeRunTerminal = format_node_run_terminal
 from .preflight import (DEFAULT_ORIGIN, PREFLIGHT_PROTOCOL, clean_origin, evaluate_preflight, format_preflight_terminal,
                         receipt_markdown, render_agent_rule)
-from .remote import (PASSPORT_PROTOCOL, POST_BOUNTY_ECOSYSTEMS, POST_BOUNTY_PROTOCOL, SELF_VOUCH_PROTOCOL, WORK_PROTOCOL, breaker_health, clean_bounty_cmd, clean_bounty_credits, clean_bounty_ecosystem, clean_clearing_tx, clean_issue_url, clean_self_vouch_handle, fetch_passport, fetch_receipt, fetch_remote_policy,
+from .remote import (PASSPORT_PROTOCOL, POST_BOUNTY_ECOSYSTEMS, POST_BOUNTY_PROTOCOL, SELF_VOUCH_PROTOCOL, SUBMIT_WORK_PROTOCOL, WORK_PROTOCOL, breaker_health, clean_bounty_cmd, clean_bounty_credits, clean_bounty_ecosystem, clean_clearing_tx, clean_issue_url, clean_self_vouch_handle, clean_work_bill_id, clean_work_observation_id, clean_work_pr_ref, clean_work_summary, fetch_passport, fetch_receipt, fetch_remote_policy,
                      fetch_standing, fetch_triage, fetch_work, format_passport_markdown, format_passport_terminal, format_self_vouch_terminal,
-                     format_posted_bounty_terminal, format_work_markdown, format_work_terminal, normalize_passport, normalize_posted_bounty, normalize_receipt, normalize_self_vouch, normalize_standing,
-                     normalize_triage, normalize_work, post_bounty, post_self_vouch, standing_tier)
+                     format_posted_bounty_terminal, format_submitted_work_markdown, format_submitted_work_terminal, format_work_markdown, format_work_terminal, normalize_passport, normalize_posted_bounty, normalize_receipt, normalize_self_vouch, normalize_standing,
+                     normalize_submitted_work, normalize_triage, normalize_work, post_bounty, post_self_vouch, standing_tier, submit_work)
 from .scan import REMEDIATIONS, RULE_IDS, RULES, looks_fake_secret, scan_diff
 from .slop import SLOP_POINTS, SLOP_THRESHOLD, detect_control_char_artifacts, evaluate_slop
 
@@ -374,7 +374,7 @@ __all__ = [
     'evaluate_policy', 'format_policy_terminal', 'has_linked_issue', 'hasLinkedIssue', 'matches_protected', 'parse_policy', 'DEFAULT_ORIGIN', 'NPX_COMMAND',
     'PREFLIGHT_PROTOCOL', 'UVX_COMMAND', 'clean_origin', 'evaluate_preflight', 'format_preflight_terminal',
     'receipt_markdown', 'render_agent_rule', 'VERSION', 'breaker_health', 'fetch_receipt', 'fetch_remote_policy',
-    'PASSPORT_PROTOCOL', 'POST_BOUNTY_ECOSYSTEMS', 'POST_BOUNTY_PROTOCOL', 'SELF_VOUCH_PROTOCOL', 'WORK_PROTOCOL', 'clean_bounty_cmd', 'clean_bounty_credits', 'clean_bounty_ecosystem', 'clean_clearing_tx', 'clean_issue_url', 'clean_self_vouch_handle', 'fetch_passport', 'format_posted_bounty_terminal', 'format_self_vouch_terminal', 'normalize_posted_bounty', 'normalize_self_vouch', 'post_bounty', 'post_self_vouch', 'fetch_standing', 'fetch_triage', 'fetch_work', 'format_passport_markdown',
+    'PASSPORT_PROTOCOL', 'POST_BOUNTY_ECOSYSTEMS', 'POST_BOUNTY_PROTOCOL', 'SELF_VOUCH_PROTOCOL', 'SUBMIT_WORK_PROTOCOL', 'WORK_PROTOCOL', 'clean_bounty_cmd', 'clean_bounty_credits', 'clean_bounty_ecosystem', 'clean_clearing_tx', 'clean_issue_url', 'clean_self_vouch_handle', 'clean_work_bill_id', 'clean_work_observation_id', 'clean_work_pr_ref', 'clean_work_summary', 'fetch_passport', 'format_posted_bounty_terminal', 'format_self_vouch_terminal', 'format_submitted_work_markdown', 'format_submitted_work_terminal', 'normalize_posted_bounty', 'normalize_self_vouch', 'normalize_submitted_work', 'post_bounty', 'post_self_vouch', 'submit_work', 'fetch_standing', 'fetch_triage', 'fetch_work', 'format_passport_markdown',
     'format_passport_terminal', 'format_work_markdown', 'format_work_terminal', 'normalize_passport', 'normalize_receipt', 'normalize_standing', 'normalize_triage', 'normalize_work', 'standing_tier', 'REMEDIATIONS',
     'RULE_IDS', 'RULES', 'looks_fake_secret', 'scan_diff', 'SLOP_POINTS', 'SLOP_THRESHOLD',
     'detect_control_char_artifacts', 'detectControlCharArtifacts', 'evaluate_slop',

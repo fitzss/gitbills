@@ -1,5 +1,5 @@
 // Online commands: bounded requests (no redirects, timeouts, byte caps) and views of checked fields only.
-import {cleanLogin, cleanRepo, parsePrRef, vouchCommand} from './vouch.js';
+import {cleanLogin, cleanRepo, cleanSha, parsePrRef, vouchCommand} from './vouch.js';
 import {DEFAULT_ORIGIN, cleanOrigin} from './preflight.js';
 import {VERSION} from './version.js';
 import {decodeUtf8, displayText, mdCode, fail, GitBillsError} from './text.js';
@@ -846,6 +846,200 @@ export function formatPostedBountyTerminal(b) {
   if (b.cmd) lines.push(`  Verify cmd: ${b.cmd}`);
   if (b.handle) lines.push(`  Handle: ${b.handle}`);
   return lines.join('\n');
+}
+
+
+// submit-work: claim a native or cross-repo /work bill with execution proof (POST ${origin}/pilot/v1/gitbills/work/submit).
+export const SUBMIT_WORK_PROTOCOL = 'gitbills-work-claim/1';
+const PR_URL_RE = /^https:\/\/github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100})\/pull\/([1-9][0-9]{0,9})$/;
+const WORK_BILL_ID_RE = /^gbw_[0-9a-f]{8,64}$/;
+const WORK_OBS_ID_RE = /^gbo_[0-9a-f]{8,64}$/;
+
+export function cleanWorkPrRef(v) {
+  if (typeof v !== 'string') fail('invalid_field', 'pr must be https://github.com/OWNER/REPO/pull/N or OWNER/REPO#N.');
+  const t = v.trim();
+  const m = PR_URL_RE.exec(t);
+  if (m) {
+    const repo = cleanRepo(`${m[1]}/${m[2]}`);
+    const prNumber = Number(m[3]);
+    if (!Number.isSafeInteger(prNumber) || prNumber < 1) {
+      fail('invalid_field', 'pr must include a positive integer pull request number.');
+    }
+    return {prUrl: `https://github.com/${repo}/pull/${prNumber}`, prRef: `${repo}#${prNumber}`, repo, prNumber};
+  }
+  let parsed;
+  try {
+    parsed = parsePrRef(t);
+  } catch {
+    fail('invalid_field', 'pr must be https://github.com/OWNER/REPO/pull/N or OWNER/REPO#N.');
+  }
+  return {
+    prUrl: `https://github.com/${parsed.repo}/pull/${parsed.number}`,
+    prRef: `${parsed.repo}#${parsed.number}`,
+    repo: parsed.repo,
+    prNumber: parsed.number,
+  };
+}
+
+export function cleanWorkBillId(v) {
+  if (v === null || v === undefined) return null;
+  if (typeof v !== 'string' || !WORK_BILL_ID_RE.test(v.trim())) {
+    fail('invalid_field', 'bill_id must match gbw_<8..64 lowercase hex>.');
+  }
+  return v.trim();
+}
+
+export function cleanWorkObservationId(v) {
+  if (v === null || v === undefined) return null;
+  if (typeof v !== 'string' || !WORK_OBS_ID_RE.test(v.trim())) {
+    fail('invalid_field', 'observation_id must match gbo_<8..64 lowercase hex>.');
+  }
+  return v.trim();
+}
+
+export function cleanWorkSummary(v) {
+  if (v === null || v === undefined) return null;
+  if (typeof v !== 'string') fail('invalid_field', 'summary must be a non-empty printable ASCII string (1 to 512 chars).');
+  const t = v.trim();
+  if (t.length < 1 || t.length > 512 || !/^[\x20-\x7e]+$/.test(t)) {
+    fail('invalid_field', 'summary must be a non-empty printable ASCII string (1 to 512 chars).');
+  }
+  return t;
+}
+
+export function normalizeSubmittedWork(json, {prUrl, prRef, repo, prNumber, login, billId = null, issueUrl = null, observationId = null, commitSha = null, summary = null, origin = DEFAULT_ORIGIN, statusCode = 201}) {
+  const top = isObj(json) ? json : {};
+  const c = isObj(top.claim) ? top.claim : top;
+  const pickStr = (k, fallback = null) => (typeof c[k] === 'string' && c[k].trim() ? c[k].trim() : fallback);
+  const claimId = pickStr('claim_id', typeof top.claim_id === 'string' && top.claim_id.trim() ? top.claim_id.trim() : '');
+  const outBillId = pickStr('bill_id', billId);
+  const outIssueUrl = pickStr('issue_url', issueUrl);
+  const outObsId = pickStr('observation_id', observationId);
+  const outSha = pickStr('commit_sha', commitSha);
+  const outSummary = pickStr('summary', summary);
+  const status = pickStr('status', statusCode === 200 ? 'proven' : 'proof_pending');
+  const verifiedByBwrap = typeof c.verified_by_bwrap === 'boolean' ? c.verified_by_bwrap : status === 'proven';
+  const proofUrl = typeof c.proof_url === 'string' && /^https?:\/\/[^\s<>()"']{1,512}$/.test(c.proof_url)
+    ? c.proof_url
+    : (outObsId ? `${origin}/tx/${outObsId}` : `${origin}/work`);
+  const passportUrl = typeof c.passport_url === 'string' && /^https?:\/\/[^\s<>()"']{1,512}$/.test(c.passport_url)
+    ? c.passport_url
+    : `${origin}/${login}`;
+  const badgeSvgUrl = typeof c.badge_svg_url === 'string' && /^https?:\/\/[^\s<>()"']{1,512}$/.test(c.badge_svg_url)
+    ? c.badge_svg_url
+    : `${origin}/badge/contributor/${login}.svg`;
+  const defaultMd = `[![GitBills Verified Proof](${origin}/badge/pr/${repo}/${prNumber}.svg)](${proofUrl})\nAuthor Credibility Passport: [@${login} on GitBills](${passportUrl})`;
+  const upstreamMd = typeof c.upstream_pr_markdown === 'string' && c.upstream_pr_markdown.trim()
+    ? c.upstream_pr_markdown.trim()
+    : (typeof top.upstream_pr_markdown === 'string' && top.upstream_pr_markdown.trim() ? top.upstream_pr_markdown.trim() : defaultMd);
+  const upgraded = typeof top.upgraded === 'boolean' ? top.upgraded : statusCode === 200;
+  const claim = {
+    protocol: SUBMIT_WORK_PROTOCOL,
+    claim_id: claimId,
+    bill_id: outBillId,
+    issue_url: outIssueUrl,
+    pr_repo: repo,
+    pr_number: prNumber,
+    pr_ref: prRef,
+    pr_url: prUrl,
+    commit_sha: outSha,
+    contributor_login: login,
+    status,
+    verified_by_bwrap: verifiedByBwrap,
+    observation_id: outObsId,
+    proof_url: proofUrl,
+    passport_url: passportUrl,
+    badge_svg_url: badgeSvgUrl,
+    upstream_pr_markdown: upstreamMd,
+    summary: outSummary,
+  };
+  return {
+    protocol: SUBMIT_WORK_PROTOCOL,
+    ok: true,
+    status,
+    upgraded,
+    claim_id: claimId,
+    bill_id: outBillId,
+    issue_url: outIssueUrl,
+    pr_repo: repo,
+    pr_number: prNumber,
+    pr_ref: prRef,
+    pr_url: prUrl,
+    commit_sha: outSha,
+    contributor_login: login,
+    verified_by_bwrap: verifiedByBwrap,
+    observation_id: outObsId,
+    proof_url: proofUrl,
+    passport_url: passportUrl,
+    badge_svg_url: badgeSvgUrl,
+    upstream_pr_markdown: upstreamMd,
+    summary: outSummary,
+    claim,
+  };
+}
+
+export async function submitWork({prUrl, login, billId = null, issueUrl = null, observationId = null, commitSha = null, summary = null, origin = DEFAULT_ORIGIN, fetchImpl} = {}) {
+  const parsedPr = cleanWorkPrRef(prUrl);
+  const cleanUser = cleanLogin(login);
+  const cleanBill = cleanWorkBillId(billId);
+  const cleanIssue = issueUrl !== null && issueUrl !== undefined ? cleanIssueUrl(issueUrl).issueUrl : null;
+  const cleanObs = cleanWorkObservationId(observationId);
+  const cleanCommit = commitSha !== null && commitSha !== undefined ? cleanSha(commitSha) : null;
+  const cleanSum = cleanWorkSummary(summary);
+  const base = cleanOrigin(origin);
+  const payload = {
+    pr_url: parsedPr.prUrl,
+    contributor_login: cleanUser,
+  };
+  if (cleanBill !== null) payload.bill_id = cleanBill;
+  if (cleanIssue !== null) payload.issue_url = cleanIssue;
+  if (cleanObs !== null) payload.observation_id = cleanObs;
+  if (cleanCommit !== null) payload.commit_sha = cleanCommit;
+  if (cleanSum !== null) payload.summary = cleanSum;
+  const url = `${base}/pilot/v1/gitbills/work/submit`;
+  const r = await requestJson(url, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+    headers: {'content-type': 'application/json'},
+    fetchImpl,
+  });
+  if (r.status < 200 || r.status >= 300) httpFail(r.status, new URL(url).host, 'submit-work');
+  if (!isObj(r.json)) fail('invalid_response', 'gitbills.com answered without a JSON object.');
+  return normalizeSubmittedWork(r.json, {
+    prUrl: parsedPr.prUrl,
+    prRef: parsedPr.prRef,
+    repo: parsedPr.repo,
+    prNumber: parsedPr.prNumber,
+    login: cleanUser,
+    billId: cleanBill,
+    issueUrl: cleanIssue,
+    observationId: cleanObs,
+    commitSha: cleanCommit,
+    summary: cleanSum,
+    origin: base,
+    statusCode: r.status,
+  });
+}
+
+export function formatSubmittedWorkTerminal(w) {
+  const lines = [
+    `GitBills work claim: ${w.pr_ref} (${w.status})`,
+    `  Claim ID: ${w.claim_id || 'pending'}`,
+    `  Contributor: @${w.contributor_login}`,
+    `  PR: ${w.pr_url}`,
+    `  Proof URL: ${w.proof_url}`,
+    `  Passport: ${w.passport_url}`,
+  ];
+  if (w.bill_id) lines.push(`  Bill ID: ${w.bill_id}`);
+  if (w.observation_id) lines.push(`  Observation: ${w.observation_id}`);
+  if (w.commit_sha) lines.push(`  Commit: ${w.commit_sha}`);
+  return lines.join('\n');
+}
+
+export function formatSubmittedWorkMarkdown(w) {
+  return w.claim && typeof w.claim.upstream_pr_markdown === 'string'
+    ? w.claim.upstream_pr_markdown
+    : (w.upstream_pr_markdown || '');
 }
 
 /** The online options from GITBILLS_ORIGIN, GITBILLS_GITHUB_API and GITHUB_TOKEN or GH_TOKEN. */

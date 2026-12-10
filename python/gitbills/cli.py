@@ -63,8 +63,8 @@ from .hook import format_hook_terminal, hook_status, install_hook, uninstall_hoo
 from .preflight import MAX_BODY_CHARS, clean_origin, evaluate_preflight, format_preflight_terminal, render_agent_rule
 from .junit import format_preflight_junit
 from .sarif import serialize_preflight_sarif
-from .remote import (clean_bounty_cmd, clean_bounty_credits, clean_bounty_ecosystem, clean_clearing_tx, clean_issue_url, clean_self_vouch_handle, fetch_passport, fetch_receipt, fetch_remote_policy, fetch_standing, fetch_triage, fetch_work, fill_head_shas,
-                     format_passport_markdown, format_passport_terminal, format_posted_bounty_terminal, format_receipt_markdown, format_self_vouch_terminal, format_work_markdown, format_work_terminal, post_bounty, post_self_vouch,
+from .remote import (clean_bounty_cmd, clean_bounty_credits, clean_bounty_ecosystem, clean_clearing_tx, clean_issue_url, clean_self_vouch_handle, clean_work_bill_id, clean_work_observation_id, clean_work_pr_ref, clean_work_summary, fetch_passport, fetch_receipt, fetch_remote_policy, fetch_standing, fetch_triage, fetch_work, fill_head_shas,
+                     format_passport_markdown, format_passport_terminal, format_posted_bounty_terminal, format_receipt_markdown, format_self_vouch_terminal, format_submitted_work_markdown, format_submitted_work_terminal, format_work_markdown, format_work_terminal, post_bounty, post_self_vouch, submit_work,
                      format_receipt_terminal, format_server_policy, format_standing_markdown, format_standing_terminal,
                      format_triage_markdown, format_triage_terminal, format_work_markdown, format_work_terminal, remote_options)
 from .text import GitBillsError, ascii_json, decode_utf8, display_text, fail
@@ -85,6 +85,7 @@ Usage:
   gitbills passport LOGIN [--markdown | --json]
   gitbills self-vouch OWNER/REPO#N --tx HEX --login LOGIN [--handle H] [--origin URL] [--json]
   gitbills post-bounty ISSUE_URL [--credits N] [--cmd TEXT] [--ecosystem ECO] [--handle H] [--origin URL] [--json]
+  gitbills submit-work --pr PR_URL_OR_REF --login LOGIN [--bill-id gbw_...] [--issue-url URL] [--obs gbo_...] [--sha SHA40] [--summary TEXT] [--origin URL] [--json | --markdown]
   gitbills work [--repo OWNER/REPO] [--limit N] [--origin URL] [--json | --markdown]
   gitbills prove [--base REF] [--sandbox none|bwrap|auto] [--ro-bind DIR]... [--test-file PATH]... [--timeout SEC] [--json | --markdown] -- PROGRAM [ARGS...]
   gitbills attest [run | verify <FILE|-> | list] [--pr N|OWNER/REPO#N] [--trailer] [--post] [--json] [-- PROGRAM...]
@@ -136,6 +137,7 @@ A pull request's commit-pinned GitBills receipt and badge Markdown.""",
 The vouch comment for one exact 40-hex commit (short SHAs are refused); --post checks the head and posts it with gh.""",
     'self-vouch': """Usage: gitbills self-vouch OWNER/REPO#N --tx <8..64hex> --login <github_login> [--handle H] [--origin URL] [--json]\n\nSubmit a zero-capital Suffolk self-vouch for a pull request.""",
     'post-bounty': """Usage: gitbills post-bounty <issue_url> [--credits N] [--cmd TEXT] [--ecosystem ECO] [--handle H] [--origin URL] [--json]\n\nRegister a GitHub issue on the GitBills cross-repo Work Bill board.""",
+    'submit-work': """Usage: gitbills submit-work --pr <url|OWNER/REPO#N> --login <github_login> [--bill-id gbw_...] [--issue-url URL] [--obs gbo_...] [--sha <40-hex>] [--summary TEXT] [--origin URL] [--json | --markdown]\n\nClaim a native or cross-repo GitBills Work Bill with execution proof.""",
     'passport': """Usage: gitbills passport LOGIN [--markdown | --json]
 Fetch a contributor's verified GitBills Credibility Passport and embeddable README shield.""",
     'work': """Usage: gitbills work [--repo OWNER/REPO] [--limit N] [--origin URL] [--json | --markdown]
@@ -646,6 +648,53 @@ def _cmd_post_bounty(args, ctx):
         opener=ctx['opener'],
     )
     ctx['out'](ascii_json(res) if opts.get('--json') else format_posted_bounty_terminal(res))
+    return 0
+
+
+
+def _cmd_submit_work(args, ctx):
+    opts, pos = _parse_args(
+        args,
+        ['--pr', '--login', '--bill-id', '--issue-url', '--obs', '--sha', '--summary', '--origin'],
+        ['--json', '--markdown'],
+    )
+    if opts.get('--help'):
+        ctx['out'](HELP['submit-work'])
+        return 0
+    if pos:
+        _usage('submit-work takes flags (--pr and --login), not positional arguments.')
+    if opts.get('--json') and opts.get('--markdown'):
+        _usage('--json and --markdown cannot be used together.')
+    if '--pr' not in opts:
+        _usage('pass --pr <https://github.com/OWNER/REPO/pull/N | OWNER/REPO#N>.')
+    if '--login' not in opts:
+        _usage('pass --login <github_login>.')
+    canonical_pr_url, _, _, _ = clean_work_pr_ref(opts['--pr'])
+    login = clean_login(opts['--login'])
+    bill_id = clean_work_bill_id(opts['--bill-id']) if '--bill-id' in opts else None
+    issue_url = clean_issue_url(opts['--issue-url'])[0] if '--issue-url' in opts else None
+    observation_id = clean_work_observation_id(opts['--obs']) if '--obs' in opts else None
+    commit_sha = clean_sha(opts['--sha']) if '--sha' in opts else None
+    summary = clean_work_summary(opts['--summary']) if '--summary' in opts else None
+    o = _remote_opts(ctx)
+    origin = clean_origin(opts['--origin']) if '--origin' in opts else o['origin']
+    res = submit_work(
+        pr_url=canonical_pr_url,
+        login=login,
+        bill_id=bill_id,
+        issue_url=issue_url,
+        observation_id=observation_id,
+        commit_sha=commit_sha,
+        summary=summary,
+        origin=origin,
+        opener=ctx['opener'],
+    )
+    if opts.get('--json'):
+        ctx['out'](ascii_json(res))
+    elif opts.get('--markdown'):
+        ctx['out'](format_submitted_work_markdown(res))
+    else:
+        ctx['out'](format_submitted_work_terminal(res))
     return 0
 
 
@@ -2485,7 +2534,7 @@ def _cmd_mcp(args, ctx):
 
 
 _COMMANDS = {'preflight': _cmd_preflight, 'policy': _cmd_policy, 'triage': _cmd_triage, 'receipt': _cmd_receipt,
-             'vouch': _cmd_vouch, 'standing': _cmd_standing, 'passport': _cmd_passport, 'self-vouch': _cmd_self_vouch, 'post-bounty': _cmd_post_bounty, 'work': _cmd_work, 'prove': _cmd_prove, 'attest': _cmd_attest,
+             'vouch': _cmd_vouch, 'standing': _cmd_standing, 'passport': _cmd_passport, 'self-vouch': _cmd_self_vouch, 'post-bounty': _cmd_post_bounty, 'submit-work': _cmd_submit_work, 'work': _cmd_work, 'prove': _cmd_prove, 'attest': _cmd_attest,
              'observatory': _cmd_observatory, 'observe': _cmd_observe, 'verify-request': _cmd_verify_request,
              'review': _cmd_review, 'house': _cmd_house, 'node': _cmd_node,
              'hook': _cmd_hook, 'id': _cmd_id, 'endorse': _cmd_endorse, 'bill': _cmd_bill, 'clear': _cmd_clear,

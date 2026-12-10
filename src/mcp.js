@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import {VERSION} from './version.js';
 import {evaluatePreflight} from './preflight.js';
 import {parsePolicy} from './policy.js';
-import {cleanLogin, cleanRepo, parsePrRef} from './vouch.js';
+import {cleanLogin, cleanRepo, parsePrRef, cleanSha} from './vouch.js';
 import {preflightCheckout} from './local.js';
 import {proveCheckout} from './prove.js';
 import {verifyEndorsementChain} from './endorse.js';
@@ -24,7 +24,7 @@ import {PEER_REVIEW_PROTOCOL, REVIEW_REQUEST_PROTOCOL, createPeerReview, createR
   fetchReviewRequests, postPeerReview, postReviewRequest, runAdversarialDiffReview, verifyPeerReview,
   verifyReviewRequest} from './review.js';
 import {fetchWorkerFeed, loadRepoCommandMap, runWorkerTick} from './worker.js';
-import {remoteOptions, fetchRemotePolicy, fetchTriage, fillHeadShas, fetchStanding, fetchPassport, cleanBountyCmd, cleanBountyCredits, cleanBountyEcosystem, cleanClearingTx, cleanIssueUrl, cleanSelfVouchHandle, postBounty, postSelfVouch, fetchWork} from './remote.js';
+import {remoteOptions, fetchRemotePolicy, fetchTriage, fillHeadShas, fetchStanding, fetchPassport, cleanBountyCmd, cleanBountyCredits, cleanBountyEcosystem, cleanClearingTx, cleanIssueUrl, cleanSelfVouchHandle, cleanWorkBillId, cleanWorkObservationId, cleanWorkPrRef, cleanWorkSummary, postBounty, postSelfVouch, submitWork, fetchWork} from './remote.js';
 import {asciiJson, decodeUtf8, displayText, fail, GitBillsError} from './text.js';
 
 export const MCP_VERSIONS = Object.freeze(['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']);
@@ -317,6 +317,16 @@ export const MCP_TOOLS = [
       handle: str('Optional contributor or maintainer handle'),
       origin: str('Optional GitBills server origin URL')},
     ['issue_url'], true, false),
+  tool('gitbills_submit_work_proof', 'Claim a native or cross-repo GitBills Work Bill with execution proof (POST /pilot/v1/gitbills/work/submit).',
+    {pr_url: str('GitHub pull request URL (https://github.com/OWNER/REPO/pull/N) or OWNER/REPO#N'),
+      contributor_login: str('GitHub login of the contributor'),
+      bill_id: str('Optional GitBills work bill ID (gbw_...)'),
+      issue_url: str('Optional GitHub issue URL (https://github.com/OWNER/REPO/issues/N)'),
+      observation_id: str('Optional sandbox observation ID (gbo_...)'),
+      commit_sha: str('Optional 40-hex commit SHA'),
+      summary: str('Optional concise work summary (printable ASCII, 1..512 chars)'),
+      origin: str('Optional GitBills server origin URL')},
+    ['pr_url', 'contributor_login'], true, false),
 ];
 const ABS_RE = process.platform === 'win32' ? /^[A-Za-z]:[\\/]/ : /^\//;
 const absDir = p => {
@@ -359,6 +369,27 @@ async function callTool(t, a, env, fetchImpl) {
       cmd,
       ecosystem,
       handle,
+      origin,
+      fetchImpl: o.fetchImpl,
+    });
+  }
+  if (t.name === 'gitbills_submit_work_proof') {
+    const parsedPr = cleanWorkPrRef(v('pr_url'));
+    const login = cleanLogin(v('contributor_login'));
+    const billId = cleanWorkBillId(v('bill_id'));
+    const issueUrl = v('issue_url') === null ? null : cleanIssueUrl(v('issue_url')).issueUrl;
+    const observationId = cleanWorkObservationId(v('observation_id'));
+    const commitSha = v('commit_sha') === null ? null : cleanSha(v('commit_sha'));
+    const summary = cleanWorkSummary(v('summary'));
+    const origin = v('origin') === null ? o.origin : cleanOrigin(v('origin'));
+    return submitWork({
+      prUrl: parsedPr.prUrl,
+      login,
+      billId,
+      issueUrl,
+      observationId,
+      commitSha,
+      summary,
       origin,
       fetchImpl: o.fetchImpl,
     });
