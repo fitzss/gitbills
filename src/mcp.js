@@ -24,7 +24,7 @@ import {PEER_REVIEW_PROTOCOL, REVIEW_REQUEST_PROTOCOL, createPeerReview, createR
   fetchReviewRequests, postPeerReview, postReviewRequest, runAdversarialDiffReview, verifyPeerReview,
   verifyReviewRequest} from './review.js';
 import {fetchWorkerFeed, loadRepoCommandMap, runWorkerTick} from './worker.js';
-import {remoteOptions, fetchRemotePolicy, fetchTriage, fillHeadShas, fetchStanding, fetchPassport} from './remote.js';
+import {remoteOptions, fetchRemotePolicy, fetchTriage, fillHeadShas, fetchStanding, fetchPassport, postSelfVouch} from './remote.js';
 import {asciiJson, decodeUtf8, displayText, fail, GitBillsError} from './text.js';
 
 export const MCP_VERSIONS = Object.freeze(['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']);
@@ -47,6 +47,14 @@ export const MCP_TOOLS = [
     + 'last 7 days (burst_warning), tier, top repositories; and the gitbills.com passport.', {login: S}, ['login'], true),
   tool('gitbills_passport', 'Verified Contributor Credibility Passport and embeddable README shield for a GitHub login on gitbills.com.',
     {login: S}, ['login'], true),
+  tool('gitbills_self_vouch', 'Submit a zero-capital Suffolk Self-Vouch for a pull request using a verified clearing transaction ID '
+    + '(POST /pilot/v1/gitbills/self-vouch).',
+    {pr_ref: str('Pull request reference (OWNER/REPO#N or GitHub PR URL)'),
+      clearing_tx_id: str('8 to 64 lowercase hex clearing transaction ID'),
+      github_login: str('GitHub username'),
+      handle: str('Optional GitBills handle'),
+      origin: str('Optional GitBills server origin URL')},
+    ['pr_ref', 'clearing_tx_id', 'github_login'], true, false),
   tool('gitbills_prove', 'Run command (argv, no shell) in a temporary worktree of cwd: the change\'s test files alone must fail on the merge '
     + 'base, and the change merged onto the base must pass. Returns gitbills-proof/1.',
   {cwd: str('Absolute path of a git checkout'), command: {type: 'array', items: {type: 'string', minLength: 1, maxLength: 512}, minItems: 1,
@@ -313,6 +321,17 @@ async function callTool(t, a, env, fetchImpl) {
   const one = (x, y) => { if ((v(x) === null) === (v(y) === null)) fail('invalid_field', `Pass ${x} or ${y}, one of the two.`); };
   if (t.name === 'gitbills_standing') return fetchStanding(cleanLogin(v('login')), o);
   if (t.name === 'gitbills_passport') return fetchPassport(cleanLogin(v('login')), {origin: o.origin, fetchImpl: o.fetchImpl});
+  if (t.name === 'gitbills_self_vouch') {
+    const origin = v('origin') === null ? o.origin : cleanOrigin(v('origin'));
+    return postSelfVouch({
+      prRef: v('pr_ref'),
+      clearingTxId: v('clearing_tx_id'),
+      githubLogin: v('github_login'),
+      handle: v('handle'),
+      origin,
+      fetchImpl: o.fetchImpl,
+    });
+  }
   if (t.name === 'gitbills_verify_bill') {
     if (!Array.isArray(a.hops) || a.hops.length < 1 || a.hops.length > 32) {
       fail('invalid_field', 'hops must be an array of 1 to 32 hop objects.');

@@ -21,9 +21,9 @@ from datetime import datetime, timezone
 from urllib.parse import quote, urlsplit
 
 from .preflight import DEFAULT_ORIGIN, clean_origin
-from .text import GitBillsError, decode_utf8, display_text, fail, js_num, md_code
+from .text import GitBillsError, decode_utf8, display_text, fail, js_num, js_trim, md_code
 from .version import VERSION
-from .vouch import clean_login, clean_repo, vouch_command
+from .vouch import clean_login, clean_repo, parse_pr_ref, vouch_command
 
 DEFAULT_GITHUB_API = 'https://api.github.com'
 USER_AGENT = 'gitbills-cli/%s' % VERSION
@@ -849,6 +849,89 @@ def format_passport_markdown(p) -> str:
         p['verified_proofs_count'],
         p['merged_prs'],
     )
+
+
+SELF_VOUCH_PROTOCOL = 'gitbills-self-vouch/1'
+_CLEARING_TX_RE = re.compile(r'^[0-9a-f]{8,64}\Z', _A)
+_SELF_VOUCH_HANDLE_RE = re.compile(r'^[A-Za-z0-9._@-]{1,64}\Z', _A)
+
+
+def clean_clearing_tx(value) -> str:
+    """Validate an 8..64 lowercase hex clearing transaction ID (src/remote.js cleanClearingTx)."""
+    s = js_trim(value) if isinstance(value, str) else ''
+    if not _CLEARING_TX_RE.match(s):
+        fail('invalid_field', 'clearing_tx_id must be 8 to 64 lowercase hex characters.')
+    return s
+
+
+def clean_self_vouch_handle(value):
+    """Validate an optional handle for self-vouch (src/remote.js cleanSelfVouchHandle)."""
+    if value is None:
+        return None
+    s = js_trim(value) if isinstance(value, str) else ''
+    if not _SELF_VOUCH_HANDLE_RE.match(s):
+        fail('invalid_field', 'handle must be 1 to 64 characters (letters, digits, ., _, @, -).')
+    return s
+
+
+def normalize_self_vouch(j, pr_ref: str, clearing_tx_id: str, github_login: str, handle=None, origin: str = DEFAULT_ORIGIN) -> dict:
+    """Normalize gitbills.com's /pilot/v1/gitbills/self-vouch response (src/remote.js normalizeSelfVouch)."""
+    j = j if _is_obj(j) else {}
+    raw_short = j.get('short_tx')
+    short_tx = raw_short.strip() if isinstance(raw_short, str) and _CLEARING_TX_RE.match(raw_short.strip()) else clearing_tx_id[:16]
+    sv_id = display_text(j['self_vouch_id'] if isinstance(j.get('self_vouch_id'), str) else (
+        j['id'] if isinstance(j.get('id'), str) else ''
+    ), 120)
+    tx_url = _safe_badge_url(j.get('tx_url'), '%s/tx/%s' % (origin, clearing_tx_id))
+    raw_comment = j.get('comment_line')
+    comment_line = display_text(raw_comment.strip(), 160) if isinstance(raw_comment, str) and raw_comment.strip() else (
+        'GitBills-Clearing-Tx: %s' % short_tx
+    )
+    out = {
+        'protocol': SELF_VOUCH_PROTOCOL,
+        'pr_ref': pr_ref,
+        'clearing_tx_id': clearing_tx_id,
+        'short_tx': short_tx,
+        'github_login': github_login,
+    }
+    if handle:
+        out['handle'] = handle
+    out['self_vouch_id'] = sv_id
+    out['tx_url'] = tx_url
+    out['comment_line'] = comment_line
+    out['status'] = display_text(j['status'] if isinstance(j.get('status'), str) else 'verified', 40)
+    return out
+
+
+def post_self_vouch(pr_ref, clearing_tx_id, github_login, handle=None, origin: str = DEFAULT_ORIGIN, opener=None) -> dict:
+    """Submit a zero-capital Suffolk Self-Vouch to POST ${origin}/pilot/v1/gitbills/self-vouch (src/remote.js postSelfVouch)."""
+    repo, number = parse_pr_ref(pr_ref)
+    normalized_ref = '%s#%d' % (repo, number)
+    tx = clean_clearing_tx(clearing_tx_id)
+    login = clean_login(github_login)
+    clean_h = clean_self_vouch_handle(handle)
+    base = clean_origin(origin)
+    url = '%s/pilot/v1/gitbills/self-vouch' % base
+    payload = {'pr_ref': normalized_ref, 'clearing_tx_id': tx, 'github_login': login}
+    if clean_h:
+        payload['handle'] = clean_h
+    r = request_json(url, method='POST', body=json.dumps(payload, separators=(',', ':')),
+                     headers={'content-type': 'application/json'}, opener=opener)
+    if r['status'] not in (200, 201):
+        _http_fail(r['status'], urlsplit(url).netloc, 'the self-vouch endpoint')
+    if not _is_obj(r['json']):
+        fail('invalid_response', 'gitbills.com answered without a JSON object.')
+    return normalize_self_vouch(r['json'], normalized_ref, tx, login, handle=clean_h, origin=base)
+
+
+def format_self_vouch_terminal(v) -> str:
+    """Terminal summary for a verified Suffolk Self-Vouch (src/remote.js formatSelfVouchTerminal)."""
+    return '\n'.join([
+        'GitBills self-vouch verified for %s' % v['pr_ref'],
+        '  Self-vouch ID: %s' % (v['self_vouch_id'] or '-'),
+        '  Tx URL: %s' % v['tx_url'],
+        '  Comment: %s' % v['comment_line'],
+    ])
 
 
 def remote_options(env) -> dict:

@@ -30,7 +30,7 @@ from .review import (PEER_REVIEW_PROTOCOL, REVIEW_REQUEST_PROTOCOL, create_peer_
                      fetch_peer_reviews, fetch_review_requests, post_peer_review, post_review_request,
                      run_adversarial_diff_review, verify_peer_review, verify_review_request)
 from .worker import fetch_worker_feed, load_repo_command_map, run_worker_tick
-from .remote import fetch_passport, fetch_remote_policy, fetch_standing, fetch_triage, fill_head_shas, remote_options
+from .remote import fetch_passport, fetch_remote_policy, fetch_standing, fetch_triage, fill_head_shas, post_self_vouch, remote_options
 from .text import GitBillsError, ascii_json, decode_utf8, display_text, fail
 from .version import VERSION
 from .vouch import clean_login
@@ -75,6 +75,14 @@ MCP_TOOLS = [
           'last 7 days (burst_warning), tier, top repositories; and the gitbills.com passport.', {'login': _S}, ['login'], True),
     _tool('gitbills_passport', 'Verified Contributor Credibility Passport and embeddable README shield for a GitHub login on gitbills.com.',
           {'login': _S}, ['login'], True),
+    _tool('gitbills_self_vouch', 'Submit a zero-capital Suffolk Self-Vouch for a pull request using a verified clearing transaction ID '
+          '(POST /pilot/v1/gitbills/self-vouch).',
+          {'pr_ref': _str('Pull request reference (OWNER/REPO#N or GitHub PR URL)'),
+           'clearing_tx_id': _str('8 to 64 lowercase hex clearing transaction ID'),
+           'github_login': _str('GitHub username'),
+           'handle': _str('Optional GitBills handle'),
+           'origin': _str('Optional GitBills server origin URL')},
+          ['pr_ref', 'clearing_tx_id', 'github_login'], True, False),
     _tool('gitbills_prove', "Run command (argv, no shell) in a temporary worktree of cwd: the change's test files alone must fail on the merge "
           'base, and the change merged onto the base must pass. Returns gitbills-proof/1.',
           {'cwd': _str('Absolute path of a git checkout'),
@@ -388,6 +396,16 @@ def _call_tool(t, a, env, opener):
         return fetch_standing(clean_login(a.get('login')), o['origin'], opener, o['github_api'], o['token'])
     if name == 'gitbills_passport':
         return fetch_passport(clean_login(a.get('login')), o['origin'], opener)
+    if name == 'gitbills_self_vouch':
+        origin = o['origin'] if a.get('origin') is None else clean_origin(a.get('origin'))
+        return post_self_vouch(
+            pr_ref=a.get('pr_ref'),
+            clearing_tx_id=a.get('clearing_tx_id'),
+            github_login=a.get('github_login'),
+            handle=a.get('handle'),
+            origin=origin,
+            opener=opener,
+        )
     if name == 'gitbills_verify_bill':
         hops = a.get('hops')
         if not isinstance(hops, list) or not 1 <= len(hops) <= 32:

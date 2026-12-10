@@ -10,7 +10,7 @@ import {cleanRepo, cleanLogin, cleanSha, parsePrRef, vouchCommand} from './vouch
 import {VERSION} from './version.js';
 import {remoteOptions, fetchRemotePolicy, formatServerPolicy, fetchTriage, fillHeadShas, formatTriageTerminal, formatTriageMarkdown,
   fetchReceipt, formatReceiptTerminal, formatReceiptMarkdown, fetchStanding, formatStandingTerminal, formatStandingMarkdown,
-  fetchPassport, formatPassportTerminal, formatPassportMarkdown} from './remote.js';
+  fetchPassport, formatPassportTerminal, formatPassportMarkdown, postSelfVouch, formatSelfVouchTerminal} from './remote.js';
 import {serveMcp} from './mcp.js';
 import {proveCheckout, formatProofTerminal} from './prove.js';
 import {hookStatus, installHook, uninstallHook, formatHookTerminal} from './hook.js';
@@ -64,6 +64,7 @@ Usage:
   gitbills triage OWNER/REPO [--limit N] [--json | --markdown]
   gitbills receipt OWNER/REPO#N | PR-URL [--markdown | --json]
   gitbills vouch OWNER/REPO#N SHA [--scout] [--post]
+  gitbills self-vouch OWNER/REPO#N --tx HEX --login LOGIN [--handle H] [--origin URL] [--json]
   gitbills standing LOGIN [--json | --markdown]
   gitbills passport LOGIN [--markdown | --json]
   gitbills prove [--base REF] [--sandbox none|bwrap|auto] [--ro-bind DIR]... [--test-file PATH]... [--timeout SEC] [--json | --markdown] -- PROGRAM [ARGS...]
@@ -114,6 +115,8 @@ Sort the open queue on gitbills.com: Ready for review, Needs vouch (with /gitbil
 A pull request's commit-pinned GitBills receipt and badge Markdown.`,
   vouch: `Usage: gitbills vouch OWNER/REPO#N SHA [--scout] [--post]
 The vouch comment for one exact 40-hex commit (short SHAs are refused); --post checks the head and posts it with gh.`,
+  'self-vouch': `Usage: gitbills self-vouch OWNER/REPO#N --tx <8..64hex> --login <github_login> [--handle H] [--origin URL] [--json]
+Submit a zero-capital Suffolk Self-Vouch for a pull request using a verified clearing transaction ID.`,
   passport: `Usage: gitbills passport LOGIN [--markdown | --json]
 Fetch a contributor's verified GitBills Credibility Passport and embeddable README shield.`,
   standing: `Usage: gitbills standing LOGIN [--json | --markdown]
@@ -504,6 +507,26 @@ async function cmdPassport(args, ctx) {
   if (pos.length !== 1) usage('name one GitHub login: gitbills passport LOGIN');
   const p = await fetchPassport(cleanLogin(pos[0]), remoteOpts(ctx));
   ctx.out(opts['--json'] ? asciiJson(p) : opts['--markdown'] ? formatPassportMarkdown(p) : formatPassportTerminal(p));
+  return 0;
+}
+
+async function cmdSelfVouch(args, ctx) {
+  const {opts, pos} = parseArgs(args, {values: ['--tx', '--login', '--handle', '--origin'], bools: ['--json']});
+  if (opts['--help']) { ctx.out(HELP['self-vouch']); return 0; }
+  if (pos.length !== 1) usage('name one pull request: gitbills self-vouch OWNER/REPO#N --tx HEX --login LOGIN');
+  if (opts['--tx'] === undefined) usage('--tx is required (8 to 64 lowercase hex characters)');
+  if (opts['--login'] === undefined) usage('--login is required (GitHub username)');
+  const o = remoteOpts(ctx);
+  const origin = opts['--origin'] !== undefined ? cleanOrigin(opts['--origin']) : o.origin;
+  const v = await postSelfVouch({
+    prRef: pos[0],
+    clearingTxId: opts['--tx'],
+    githubLogin: opts['--login'],
+    handle: opts['--handle'] ?? null,
+    origin,
+    fetchImpl: o.fetchImpl,
+  });
+  ctx.out(opts['--json'] ? asciiJson(v) : formatSelfVouchTerminal(v));
   return 0;
 }
 
@@ -2071,7 +2094,7 @@ async function cmdMcp(args, ctx) {
   return serveMcp({input: ctx.stdin, output: ctx.stdout, env: ctx.env, fetchImpl: ctx.fetchImpl});
 }
 
-const COMMANDS = {preflight: cmdPreflight, policy: cmdPolicy, triage: cmdTriage, receipt: cmdReceipt, vouch: cmdVouch, standing: cmdStanding, passport: cmdPassport,
+const COMMANDS = {preflight: cmdPreflight, policy: cmdPolicy, triage: cmdTriage, receipt: cmdReceipt, vouch: cmdVouch, 'self-vouch': cmdSelfVouch, standing: cmdStanding, passport: cmdPassport,
   prove: cmdProve, attest: cmdAttest, observatory: cmdObservatory, observe: cmdObserve, 'verify-request': cmdVerifyRequest,
   review: cmdReview, house: cmdHouse, node: cmdNode, hook: cmdHook, id: cmdId, endorse: cmdEndorse, bill: cmdBill, clear: cmdClear,
   challenge: cmdChallenge, scout: cmdScout, worker: cmdWorker, credit: cmdCredit, mcp: cmdMcp};

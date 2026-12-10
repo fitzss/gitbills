@@ -1,5 +1,5 @@
 // Online commands: bounded requests (no redirects, timeouts, byte caps) and views of checked fields only.
-import {cleanLogin, cleanRepo, vouchCommand} from './vouch.js';
+import {cleanLogin, cleanRepo, parsePrRef, vouchCommand} from './vouch.js';
 import {DEFAULT_ORIGIN, cleanOrigin} from './preflight.js';
 import {VERSION} from './version.js';
 import {decodeUtf8, displayText, mdCode, fail, GitBillsError} from './text.js';
@@ -558,6 +558,84 @@ export function formatPassportMarkdown(p) {
   return `${p.passport_badge_markdown}\n`
     + `GitBills Credibility Passport for \`${p.login}\`: GitHub bound (${p.github_bound ? 'yes' : 'no'}), `
     + `${p.verified_proofs_count} verified proof(s), ${p.merged_prs} verified merge receipt(s).`;
+}
+
+export const SELF_VOUCH_PROTOCOL = 'gitbills-self-vouch/1';
+const CLEARING_TX_RE = /^[0-9a-f]{8,64}$/;
+const SELF_VOUCH_HANDLE_RE = /^[A-Za-z0-9._@-]{1,64}$/;
+
+/** Validate an 8..64 lowercase hex clearing transaction ID. Throws invalid_field. */
+export function cleanClearingTx(value) {
+  const s = typeof value === 'string' ? value.trim() : '';
+  if (!CLEARING_TX_RE.test(s)) {
+    fail('invalid_field', 'clearing_tx_id must be 8 to 64 lowercase hex characters.');
+  }
+  return s;
+}
+
+/** Validate an optional handle for self-vouch. Throws invalid_field. */
+export function cleanSelfVouchHandle(value) {
+  if (value === null || value === undefined) return null;
+  const s = typeof value === 'string' ? value.trim() : '';
+  if (!SELF_VOUCH_HANDLE_RE.test(s)) {
+    fail('invalid_field', 'handle must be 1 to 64 characters (letters, digits, ., _, @, -).');
+  }
+  return s;
+}
+
+/** Normalize gitbills.com's /pilot/v1/gitbills/self-vouch response into gitbills-self-vouch/1. */
+export function normalizeSelfVouch(json, {prRef, clearingTxId, githubLogin, handle = null, origin = DEFAULT_ORIGIN} = {}) {
+  const j = isObj(json) ? json : {};
+  const shortTx = typeof j.short_tx === 'string' && CLEARING_TX_RE.test(j.short_tx.trim())
+    ? j.short_tx.trim() : clearingTxId.slice(0, 16);
+  const selfVouchId = displayText(typeof j.self_vouch_id === 'string' ? j.self_vouch_id
+    : typeof j.id === 'string' ? j.id : '', 120);
+  const txUrl = safeBadgeUrl(j.tx_url, `${origin}/tx/${clearingTxId}`);
+  const commentLine = typeof j.comment_line === 'string' && j.comment_line.trim()
+    ? displayText(j.comment_line.trim(), 160) : `GitBills-Clearing-Tx: ${shortTx}`;
+  return {
+    protocol: SELF_VOUCH_PROTOCOL,
+    pr_ref: prRef,
+    clearing_tx_id: clearingTxId,
+    short_tx: shortTx,
+    github_login: githubLogin,
+    ...(handle ? {handle} : {}),
+    self_vouch_id: selfVouchId,
+    tx_url: txUrl,
+    comment_line: commentLine,
+    status: displayText(typeof j.status === 'string' ? j.status : 'verified', 40),
+  };
+}
+
+/** Submit a zero-capital Suffolk Self-Vouch to POST ${origin}/pilot/v1/gitbills/self-vouch. */
+export async function postSelfVouch({prRef, clearingTxId, githubLogin, handle = null, origin = DEFAULT_ORIGIN, fetchImpl} = {}) {
+  const {repo, number} = parsePrRef(prRef);
+  const normalizedRef = `${repo}#${number}`;
+  const tx = cleanClearingTx(clearingTxId);
+  const login = cleanLogin(githubLogin);
+  const cleanH = cleanSelfVouchHandle(handle);
+  const base = cleanOrigin(origin);
+  const url = `${base}/pilot/v1/gitbills/self-vouch`;
+  const payload = {pr_ref: normalizedRef, clearing_tx_id: tx, github_login: login, ...(cleanH ? {handle: cleanH} : {})};
+  const r = await requestJson(url, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+    headers: {'content-type': 'application/json'},
+    fetchImpl,
+  });
+  if (r.status !== 200 && r.status !== 201) httpFail(r.status, new URL(url).host, 'the self-vouch endpoint');
+  if (!isObj(r.json)) fail('invalid_response', 'gitbills.com answered without a JSON object.');
+  return normalizeSelfVouch(r.json, {prRef: normalizedRef, clearingTxId: tx, githubLogin: login, handle: cleanH, origin: base});
+}
+
+/** Terminal summary for a verified Suffolk Self-Vouch. */
+export function formatSelfVouchTerminal(v) {
+  return [
+    `GitBills self-vouch verified for ${v.pr_ref}`,
+    `  Self-vouch ID: ${v.self_vouch_id || '-'}`,
+    `  Tx URL: ${v.tx_url}`,
+    `  Comment: ${v.comment_line}`,
+  ].join('\n');
 }
 
 /** The online options from GITBILLS_ORIGIN, GITBILLS_GITHUB_API and GITHUB_TOKEN or GH_TOKEN. */
