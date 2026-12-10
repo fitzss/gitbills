@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import {VERSION} from './version.js';
 import {evaluatePreflight} from './preflight.js';
 import {parsePolicy} from './policy.js';
-import {cleanLogin, parsePrRef} from './vouch.js';
+import {cleanLogin, cleanRepo, parsePrRef} from './vouch.js';
 import {preflightCheckout} from './local.js';
 import {proveCheckout} from './prove.js';
 import {verifyEndorsementChain} from './endorse.js';
@@ -24,7 +24,7 @@ import {PEER_REVIEW_PROTOCOL, REVIEW_REQUEST_PROTOCOL, createPeerReview, createR
   fetchReviewRequests, postPeerReview, postReviewRequest, runAdversarialDiffReview, verifyPeerReview,
   verifyReviewRequest} from './review.js';
 import {fetchWorkerFeed, loadRepoCommandMap, runWorkerTick} from './worker.js';
-import {remoteOptions, fetchRemotePolicy, fetchTriage, fillHeadShas, fetchStanding, fetchPassport, cleanClearingTx, cleanSelfVouchHandle, postSelfVouch} from './remote.js';
+import {remoteOptions, fetchRemotePolicy, fetchTriage, fillHeadShas, fetchStanding, fetchPassport, cleanClearingTx, cleanSelfVouchHandle, postSelfVouch, fetchWork} from './remote.js';
 import {asciiJson, decodeUtf8, displayText, fail, GitBillsError} from './text.js';
 
 export const MCP_VERSIONS = Object.freeze(['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']);
@@ -47,6 +47,9 @@ export const MCP_TOOLS = [
     + 'last 7 days (burst_warning), tier, top repositories; and the gitbills.com passport.', {login: S}, ['login'], true),
   tool('gitbills_passport', 'Verified Contributor Credibility Passport and embeddable README shield for a GitHub login on gitbills.com.',
     {login: S}, ['login'], true),
+  tool('gitbills_list_bounties', 'List open verified work / bounty bills from the GitBills work board (GET /work.json), '
+    + 'optionally filtered by repo and limit.', {repo: S, limit: {type: 'integer', minimum: 1, maximum: 100, default: 25},
+    origin: str('Optional GitBills server origin URL')}, null, true, true),
   tool('gitbills_prove', 'Run command (argv, no shell) in a temporary worktree of cwd: the change\'s test files alone must fail on the merge '
     + 'base, and the change merged onto the base must pass. Returns gitbills-proof/1.',
   {cwd: str('Absolute path of a git checkout'), command: {type: 'array', items: {type: 'string', minLength: 1, maxLength: 512}, minItems: 1,
@@ -334,6 +337,13 @@ async function callTool(t, a, env, fetchImpl) {
       origin,
       fetchImpl: o.fetchImpl,
     });
+  }
+  if (t.name === 'gitbills_list_bounties') {
+    const repo = v('repo');
+    const limit = v('limit') === null ? 25 : v('limit');
+    if (!(Number.isSafeInteger(limit) && limit >= 1 && limit <= 100)) fail('invalid_field', 'limit must be an integer from 1 to 100.');
+    const origin = v('origin') === null ? o.origin : cleanOrigin(v('origin'));
+    return fetchWork({repo: repo === null ? null : cleanRepo(repo), limit, origin, fetchImpl: o.fetchImpl});
   }
   if (t.name === 'gitbills_verify_bill') {
     if (!Array.isArray(a.hops) || a.hops.length < 1 || a.hops.length > 32) {

@@ -63,10 +63,10 @@ from .hook import format_hook_terminal, hook_status, install_hook, uninstall_hoo
 from .preflight import MAX_BODY_CHARS, clean_origin, evaluate_preflight, format_preflight_terminal, render_agent_rule
 from .junit import format_preflight_junit
 from .sarif import serialize_preflight_sarif
-from .remote import (clean_clearing_tx, clean_self_vouch_handle, fetch_passport, fetch_receipt, fetch_remote_policy, fetch_standing, fetch_triage, fill_head_shas,
-                     format_passport_markdown, format_passport_terminal, format_receipt_markdown, format_self_vouch_terminal, post_self_vouch,
+from .remote import (clean_clearing_tx, clean_self_vouch_handle, fetch_passport, fetch_receipt, fetch_remote_policy, fetch_standing, fetch_triage, fetch_work, fill_head_shas,
+                     format_passport_markdown, format_passport_terminal, format_receipt_markdown, format_self_vouch_terminal, format_work_markdown, format_work_terminal, post_self_vouch,
                      format_receipt_terminal, format_server_policy, format_standing_markdown, format_standing_terminal,
-                     format_triage_markdown, format_triage_terminal, remote_options)
+                     format_triage_markdown, format_triage_terminal, format_work_markdown, format_work_terminal, remote_options)
 from .text import GitBillsError, ascii_json, decode_utf8, display_text, fail
 from .version import VERSION
 from .vouch import clean_login, clean_repo, clean_sha, parse_pr_ref, vouch_command
@@ -84,6 +84,7 @@ Usage:
   gitbills standing LOGIN [--json | --markdown]
   gitbills passport LOGIN [--markdown | --json]
   gitbills self-vouch OWNER/REPO#N --tx HEX --login LOGIN [--handle H] [--origin URL] [--json]
+  gitbills work [--repo OWNER/REPO] [--limit N] [--origin URL] [--json | --markdown]
   gitbills prove [--base REF] [--sandbox none|bwrap|auto] [--ro-bind DIR]... [--test-file PATH]... [--timeout SEC] [--json | --markdown] -- PROGRAM [ARGS...]
   gitbills attest [run | verify <FILE|-> | list] [--pr N|OWNER/REPO#N] [--trailer] [--post] [--json] [-- PROGRAM...]
   gitbills observatory [--verdict V] [--repo OWNER/REPO] [--agent SLUG] [--ecosystem LANG] [--house H] [--limit N] [--origin URL] [--json]
@@ -135,6 +136,8 @@ The vouch comment for one exact 40-hex commit (short SHAs are refused); --post c
     'self-vouch': """Usage: gitbills self-vouch OWNER/REPO#N --tx <8..64hex> --login <github_login> [--handle H] [--origin URL] [--json]\n\nSubmit a zero-capital Suffolk self-vouch for a pull request.""",
     'passport': """Usage: gitbills passport LOGIN [--markdown | --json]
 Fetch a contributor's verified GitBills Credibility Passport and embeddable README shield.""",
+    'work': """Usage: gitbills work [--repo OWNER/REPO] [--limit N] [--origin URL] [--json | --markdown]
+List open verified work / bounty bills from the GitBills work board (GET /work.json).""",
     'standing': """Usage: gitbills standing LOGIN [--json | --markdown]
 Pull requests outside LOGIN's own repositories on GitHub (merged, closed, last 7 days, tier) and the gitbills.com passport.""",
     'prove': """Usage: gitbills prove [--base REF] [--sandbox none|bwrap|auto] [--ro-bind DIR]... [--test-file PATH]... [--timeout 1-600] [--repo R] [--json | --markdown] -- PROGRAM [ARGS...]
@@ -627,6 +630,27 @@ def _cmd_passport(args, ctx):
     o = _remote_opts(ctx)
     p = fetch_passport(clean_login(pos[0]), o['origin'], ctx['opener'])
     ctx['out'](ascii_json(p) if opts.get('--json') else format_passport_markdown(p) if opts.get('--markdown') else format_passport_terminal(p))
+    return 0
+
+
+def _cmd_work(args, ctx):
+    opts, pos = _parse_args(args, ['--repo', '--limit', '--origin'], ['--json', '--markdown'])
+    if opts.get('--help'):
+        ctx['out'](HELP['work'])
+        return 0
+    _exclusive(opts, ['--json', '--markdown'])
+    if len(pos) != 0:
+        _usage('gitbills work takes no positional arguments')
+    repo = clean_repo(opts['--repo']) if '--repo' in opts else None
+    limit = 25
+    if '--limit' in opts:
+        if not re.match(r'^[0-9]{1,3}\Z', opts['--limit'], re.ASCII) or not 1 <= int(opts['--limit']) <= 100:
+            _usage('--limit must be 1 to 100')
+        limit = int(opts['--limit'])
+    o = _remote_opts(ctx)
+    origin = clean_origin(opts['--origin']) if '--origin' in opts else o['origin']
+    w = fetch_work(repo=repo, limit=limit, origin=origin, opener=ctx['opener'])
+    ctx['out'](ascii_json(w) if opts.get('--json') else format_work_markdown(w) if opts.get('--markdown') else format_work_terminal(w))
     return 0
 
 
@@ -2431,7 +2455,7 @@ def _cmd_mcp(args, ctx):
 
 
 _COMMANDS = {'preflight': _cmd_preflight, 'policy': _cmd_policy, 'triage': _cmd_triage, 'receipt': _cmd_receipt,
-             'vouch': _cmd_vouch, 'standing': _cmd_standing, 'passport': _cmd_passport, 'self-vouch': _cmd_self_vouch, 'prove': _cmd_prove, 'attest': _cmd_attest,
+             'vouch': _cmd_vouch, 'standing': _cmd_standing, 'passport': _cmd_passport, 'self-vouch': _cmd_self_vouch, 'work': _cmd_work, 'prove': _cmd_prove, 'attest': _cmd_attest,
              'observatory': _cmd_observatory, 'observe': _cmd_observe, 'verify-request': _cmd_verify_request,
              'review': _cmd_review, 'house': _cmd_house, 'node': _cmd_node,
              'hook': _cmd_hook, 'id': _cmd_id, 'endorse': _cmd_endorse, 'bill': _cmd_bill, 'clear': _cmd_clear,

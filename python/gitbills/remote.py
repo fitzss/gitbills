@@ -928,6 +928,128 @@ def format_self_vouch_terminal(v) -> str:
     ])
 
 
+WORK_PROTOCOL = 'gitbills-work/1'
+
+
+def normalize_work(j, repo=None, limit: int = 25, origin: str = DEFAULT_ORIGIN, url=None) -> dict:
+    """Normalize gitbills.com's /work.json response into a stable gitbills-work/1 object (src/remote.js)."""
+    if isinstance(j, list):
+        raw_list = j
+    elif _is_obj(j):
+        if isinstance(j.get('items'), list):
+            raw_list = j['items']
+        elif isinstance(j.get('bounties'), list):
+            raw_list = j['bounties']
+        elif isinstance(j.get('work'), list):
+            raw_list = j['work']
+        elif isinstance(j.get('bills'), list):
+            raw_list = j['bills']
+        else:
+            raw_list = []
+    else:
+        raw_list = []
+    items = []
+    for x in raw_list:
+        if not _is_obj(x):
+            continue
+        raw_repo = x.get('repo') if isinstance(x.get('repo'), str) and x['repo'].strip() else (
+            x.get('repository') if isinstance(x.get('repository'), str) and x['repository'].strip() else ''
+        )
+        item_repo = raw_repo.strip().lower()
+        num = _count(x.get('number'))
+        if num is None:
+            num = _count(x.get('issue_number'))
+        if num is None:
+            num = _count(x.get('issue'))
+        raw_ref = x.get('ref')
+        if isinstance(raw_ref, str) and raw_ref.strip():
+            ref = display_text(raw_ref.strip(), 120)
+        elif item_repo and num is not None:
+            ref = '%s#%d' % (item_repo, num)
+        else:
+            ref = item_repo
+        title = display_text(x['title'] if isinstance(x.get('title'), str) else '', 140)
+        credits = _count(x.get('reward_credits'))
+        reward_usd = x.get('reward_usd')
+        if isinstance(x.get('reward'), str) and x['reward'].strip():
+            reward = display_text(x['reward'].strip(), 40)
+        elif isinstance(x.get('reward_text'), str) and x['reward_text'].strip():
+            reward = display_text(x['reward_text'].strip(), 40)
+        elif credits is not None:
+            reward = '%d Credits' % credits
+        elif isinstance(reward_usd, (int, float)) and not isinstance(reward_usd, bool) and reward_usd >= 0:
+            reward = '$%s' % (int(reward_usd) if float(reward_usd).is_integer() else reward_usd)
+        else:
+            reward = ''
+        eco_raw = x['ecosystem'] if isinstance(x.get('ecosystem'), str) else (
+            x['language'] if isinstance(x.get('language'), str) else ''
+        )
+        ecosystem = display_text(eco_raw, 40)
+        fallback_url = ('https://github.com/%s/issues/%d' % (item_repo, num)) if (item_repo and num is not None) else ''
+        item_url = _safe_badge_url(x.get('url'), _safe_badge_url(x.get('html_url'), fallback_url))
+        items.append({'ref': ref, 'repo': item_repo, 'number': num, 'title': title,
+                      'reward': reward, 'ecosystem': ecosystem, 'url': item_url})
+        if len(items) >= limit:
+            break
+    return {
+        'protocol': WORK_PROTOCOL,
+        'origin': origin,
+        'url': url or ('%s/work.json' % origin),
+        'repo': repo,
+        'limit': limit,
+        'count': len(items),
+        'items': items,
+    }
+
+
+def fetch_work(repo=None, limit: int = 25, origin: str = DEFAULT_ORIGIN, opener=None) -> dict:
+    """Fetch open verified work / bounty bills from GET ${origin}/work.json (src/remote.js fetchWork)."""
+    slug = None if repo is None else clean_repo(repo)
+    if not (isinstance(limit, int) and not isinstance(limit, bool) and 1 <= limit <= 100):
+        fail('invalid_field', 'limit must be an integer from 1 to 100.')
+    base = clean_origin(origin)
+    qs = ('repo=%s&limit=%d' % (urllib.parse.quote(slug, safe=''), limit)) if slug else ('limit=%d' % limit)
+    url = '%s/work.json?%s' % (base, qs)
+    r = request_json(url, opener=opener)
+    if r['status'] != 200:
+        _http_fail(r['status'], urlsplit(url).netloc, 'the work board')
+    if r['json'] is None or not isinstance(r['json'], (dict, list)):
+        fail('invalid_response', 'gitbills.com answered without JSON.')
+    return normalize_work(r['json'], repo=slug, limit=limit, origin=base, url=url)
+
+
+def format_work_terminal(w) -> str:
+    """Terminal listing for open GitBills work bills (src/remote.js formatWorkTerminal)."""
+    header = 'GitBills work (%d open bill%s%s)' % (
+        w['count'], '' if w['count'] == 1 else 's', (' for %s' % w['repo']) if w['repo'] else '',
+    )
+    if not w['items']:
+        return header + '\n  No open bills found.'
+    lines = [header]
+    for it in w['items']:
+        suffix = (' (%s)' % it['url']) if it['url'] else ''
+        lines.append('  %s | %s | %s | %s%s' % (
+            it['ref'] or it['repo'] or '-', it['reward'] or '-', it['ecosystem'] or '-', it['title'], suffix,
+        ))
+    return '\n'.join(lines)
+
+
+def format_work_markdown(w) -> str:
+    """Shareable Markdown table for open GitBills work bills (src/remote.js formatWorkMarkdown)."""
+    if not w['items']:
+        return 'No open GitBills work bills found.'
+
+    def esc(s):
+        return ('' if s is None else str(s)).replace('|', '\\|')
+
+    lines = ['| Bill | Reward | Ecosystem | Title |', '| --- | --- | --- | --- |']
+    for it in w['items']:
+        label = esc(it['ref'] or it['repo'] or '-')
+        bill = ('[%s](%s)' % (label, it['url'])) if it['url'] else label
+        lines.append('| %s | %s | %s | %s |' % (bill, esc(it['reward'] or '-'), esc(it['ecosystem'] or '-'), esc(it['title'])))
+    return '\n'.join(lines)
+
+
 def remote_options(env) -> dict:
     """The online options from GITBILLS_ORIGIN, GITBILLS_GITHUB_API and GITHUB_TOKEN or GH_TOKEN (src/remote.js)."""
     return {'origin': clean_origin(env.get('GITBILLS_ORIGIN')), 'github_api': clean_api_base(env.get('GITBILLS_GITHUB_API')),

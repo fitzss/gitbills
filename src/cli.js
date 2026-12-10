@@ -11,7 +11,8 @@ import {cleanRepo, cleanLogin, cleanSha, parsePrRef, vouchCommand} from './vouch
 import {VERSION} from './version.js';
 import {remoteOptions, fetchRemotePolicy, formatServerPolicy, fetchTriage, fillHeadShas, formatTriageTerminal, formatTriageMarkdown,
   fetchReceipt, formatReceiptTerminal, formatReceiptMarkdown, fetchStanding, formatStandingTerminal, formatStandingMarkdown,
-  cleanClearingTx, cleanSelfVouchHandle, fetchPassport, formatPassportTerminal, formatPassportMarkdown, formatSelfVouchTerminal, postSelfVouch} from './remote.js';
+  cleanClearingTx, cleanSelfVouchHandle, fetchPassport, formatPassportTerminal, formatPassportMarkdown, formatSelfVouchTerminal, postSelfVouch,
+  fetchWork, formatWorkTerminal, formatWorkMarkdown} from './remote.js';
 import {serveMcp} from './mcp.js';
 import {proveCheckout, formatProofTerminal} from './prove.js';
 import {hookStatus, installHook, uninstallHook, formatHookTerminal} from './hook.js';
@@ -68,6 +69,7 @@ Usage:
   gitbills standing LOGIN [--json | --markdown]
   gitbills passport LOGIN [--markdown | --json]
   gitbills self-vouch OWNER/REPO#N --tx HEX --login LOGIN [--handle H] [--origin URL] [--json]
+  gitbills work [--repo OWNER/REPO] [--limit N] [--origin URL] [--json | --markdown]
   gitbills prove [--base REF] [--sandbox none|bwrap|auto] [--ro-bind DIR]... [--test-file PATH]... [--timeout SEC] [--json | --markdown] -- PROGRAM [ARGS...]
   gitbills attest [run | verify <FILE|-> | list] [--pr N|OWNER/REPO#N] [--trailer] [--post] [--json] [-- PROGRAM...]
   gitbills observatory [--verdict V] [--repo OWNER/REPO] [--agent SLUG] [--ecosystem LANG] [--house H] [--limit N] [--origin URL] [--json]
@@ -119,6 +121,8 @@ The vouch comment for one exact 40-hex commit (short SHAs are refused); --post c
   'self-vouch': `Usage: gitbills self-vouch OWNER/REPO#N --tx <8..64hex> --login <github_login> [--handle H] [--origin URL] [--json]\n\nSubmit a zero-capital Suffolk self-vouch for a pull request.`,
   passport: `Usage: gitbills passport LOGIN [--markdown | --json]
 Fetch a contributor's verified GitBills Credibility Passport and embeddable README shield.`,
+  work: `Usage: gitbills work [--repo OWNER/REPO] [--limit N] [--origin URL] [--json | --markdown]
+List open verified work / bounty bills from the GitBills work board (GET /work.json).`,
   standing: `Usage: gitbills standing LOGIN [--json | --markdown]
 Pull requests outside LOGIN's own repositories on GitHub (merged, closed, last 7 days, tier) and the gitbills.com passport.`,
   prove: `Usage: gitbills prove [--base REF] [--sandbox none|bwrap|auto] [--ro-bind DIR]... [--test-file PATH]... [--timeout 1-600] [--repo R] [--json | --markdown] -- PROGRAM [ARGS...]
@@ -532,6 +536,26 @@ async function cmdPassport(args, ctx) {
   if (pos.length !== 1) usage('name one GitHub login: gitbills passport LOGIN');
   const p = await fetchPassport(cleanLogin(pos[0]), remoteOpts(ctx));
   ctx.out(opts['--json'] ? asciiJson(p) : opts['--markdown'] ? formatPassportMarkdown(p) : formatPassportTerminal(p));
+  return 0;
+}
+
+async function cmdWork(args, ctx) {
+  const {opts, pos} = parseArgs(args, {values: ['--repo', '--limit', '--origin'], bools: ['--json', '--markdown']});
+  if (opts['--help']) { ctx.out(HELP.work); return 0; }
+  exclusive(opts, ['--json', '--markdown']);
+  if (pos.length !== 0) usage('gitbills work takes no positional arguments');
+  const repo = opts['--repo'] !== undefined ? cleanRepo(opts['--repo']) : null;
+  let limit = 25;
+  if (opts['--limit'] !== undefined) {
+    if (!/^[0-9]{1,3}$/.test(opts['--limit']) || Number(opts['--limit']) < 1 || Number(opts['--limit']) > 100) {
+      usage('--limit must be 1 to 100');
+    }
+    limit = Number(opts['--limit']);
+  }
+  const o = remoteOpts(ctx);
+  const origin = opts['--origin'] !== undefined ? cleanOrigin(opts['--origin']) : o.origin;
+  const w = await fetchWork({repo, limit, origin, fetchImpl: o.fetchImpl});
+  ctx.out(opts['--json'] ? asciiJson(w) : opts['--markdown'] ? formatWorkMarkdown(w) : formatWorkTerminal(w));
   return 0;
 }
 
@@ -2099,7 +2123,7 @@ async function cmdMcp(args, ctx) {
   return serveMcp({input: ctx.stdin, output: ctx.stdout, env: ctx.env, fetchImpl: ctx.fetchImpl});
 }
 
-const COMMANDS = {preflight: cmdPreflight, policy: cmdPolicy, triage: cmdTriage, receipt: cmdReceipt, vouch: cmdVouch, standing: cmdStanding, passport: cmdPassport, 'self-vouch': cmdSelfVouch,
+const COMMANDS = {preflight: cmdPreflight, policy: cmdPolicy, triage: cmdTriage, receipt: cmdReceipt, vouch: cmdVouch, standing: cmdStanding, passport: cmdPassport, 'self-vouch': cmdSelfVouch, work: cmdWork,
   prove: cmdProve, attest: cmdAttest, observatory: cmdObservatory, observe: cmdObserve, 'verify-request': cmdVerifyRequest,
   review: cmdReview, house: cmdHouse, node: cmdNode, hook: cmdHook, id: cmdId, endorse: cmdEndorse, bill: cmdBill, clear: cmdClear,
   challenge: cmdChallenge, scout: cmdScout, worker: cmdWorker, credit: cmdCredit, mcp: cmdMcp};
