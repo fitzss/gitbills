@@ -1,0 +1,8 @@
+{
+  "protocol": "gitbills-preflight/1",
+  "verdict": "ready",
+  "grade": "A",
+  "security_risk_score": 0,
+  "slop_score": 0,
+  "findings": []
+}
