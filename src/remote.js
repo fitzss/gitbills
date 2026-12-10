@@ -1,5 +1,5 @@
 // Online commands: bounded requests (no redirects, timeouts, byte caps) and views of checked fields only.
-import {cleanLogin, cleanRepo, vouchCommand} from './vouch.js';
+import {cleanLogin, cleanRepo, parsePrRef, vouchCommand} from './vouch.js';
 import {DEFAULT_ORIGIN, cleanOrigin} from './preflight.js';
 import {VERSION} from './version.js';
 import {decodeUtf8, displayText, mdCode, fail, GitBillsError} from './text.js';
@@ -558,6 +558,82 @@ export function formatPassportMarkdown(p) {
   return `${p.passport_badge_markdown}\n`
     + `GitBills Credibility Passport for \`${p.login}\`: GitHub bound (${p.github_bound ? 'yes' : 'no'}), `
     + `${p.verified_proofs_count} verified proof(s), ${p.merged_prs} verified merge receipt(s).`;
+}
+
+
+// self-vouch: zero-capital Suffolk PR vouching (POST ${origin}/pilot/v1/gitbills/self-vouch).
+export const SELF_VOUCH_PROTOCOL = 'gitbills-self-vouch/1';
+
+export function cleanClearingTx(v) {
+  if (typeof v !== 'string' || !/^[0-9a-f]{8,64}$/.test(v)) {
+    fail('invalid_field', 'clearing_tx_id must be 8 to 64 lowercase hexadecimal characters.');
+  }
+  return v;
+}
+
+export function cleanSelfVouchHandle(v) {
+  if (v === null || v === undefined) return null;
+  if (typeof v !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{1,31}$/.test(v)) {
+    fail('invalid_field', 'handle must be 2 to 32 ASCII characters (letters, digits, ., _, -).');
+  }
+  return v;
+}
+
+export function normalizeSelfVouch(json, {prRef, txId, login, handle = null, origin = DEFAULT_ORIGIN}) {
+  const j = isObj(json) ? json : {};
+  const svId = typeof j.self_vouch_id === 'string' && j.self_vouch_id.trim()
+    ? j.self_vouch_id.trim()
+    : typeof j.id === 'string' && j.id.trim() ? j.id.trim() : '';
+  const txUrl = typeof j.tx_url === 'string' && /^https?:\/\/[^\s<>()"']{1,512}$/.test(j.tx_url)
+    ? j.tx_url
+    : `${origin}/clearing/${txId}`;
+  const shortTx = typeof j.short_tx === 'string' && /^[0-9a-f]{8,64}$/.test(j.short_tx)
+    ? j.short_tx
+    : txId.slice(0, 16);
+  const commentLine = typeof j.comment_line === 'string' && j.comment_line.trim()
+    ? j.comment_line.trim()
+    : `GitBills-Clearing-Tx: ${shortTx}`;
+  return {
+    protocol: SELF_VOUCH_PROTOCOL,
+    pr_ref: prRef,
+    clearing_tx_id: txId,
+    github_login: login,
+    handle,
+    self_vouch_id: svId,
+    tx_url: txUrl,
+    short_tx: shortTx,
+    comment_line: commentLine,
+  };
+}
+
+export async function postSelfVouch({prRef, clearingTxId, githubLogin, handle = null, origin = DEFAULT_ORIGIN, fetchImpl} = {}) {
+  const parsed = parsePrRef(prRef);
+  const canonicalPr = `${parsed.repo}#${parsed.number}`;
+  const txId = cleanClearingTx(clearingTxId);
+  const login = cleanLogin(githubLogin);
+  const cleanH = cleanSelfVouchHandle(handle);
+  const base = cleanOrigin(origin);
+  const payload = {pr_ref: canonicalPr, clearing_tx_id: txId, github_login: login};
+  if (cleanH !== null) payload.handle = cleanH;
+  const url = `${base}/pilot/v1/gitbills/self-vouch`;
+  const r = await requestJson(url, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+    headers: {'content-type': 'application/json'},
+    fetchImpl,
+  });
+  if (r.status < 200 || r.status >= 300) httpFail(r.status, new URL(url).host, 'self-vouch');
+  if (!isObj(r.json)) fail('invalid_response', 'gitbills.com answered without a JSON object.');
+  return normalizeSelfVouch(r.json, {prRef: canonicalPr, txId, login, handle: cleanH, origin: base});
+}
+
+export function formatSelfVouchTerminal(v) {
+  return [
+    `GitBills self-vouch: ${v.pr_ref} (@${v.github_login})`,
+    `  Self-vouch ID: ${v.self_vouch_id || 'pending'}`,
+    `  Tx URL: ${v.tx_url}`,
+    `  Comment: ${v.comment_line}`,
+  ].join('\n');
 }
 
 /** The online options from GITBILLS_ORIGIN, GITBILLS_GITHUB_API and GITHUB_TOKEN or GH_TOKEN. */
