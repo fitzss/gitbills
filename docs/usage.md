@@ -3,9 +3,9 @@
 ## Install
 
 Every command names one release. Python takes it from PyPI, where this project publishes `gitbills`:
-`uvx --from gitbills==0.12.1 gitbills` runs it once and `pipx install gitbills==0.12.1` keeps it installed. The npm name
-is not published by this project, so Node takes the tagged release from GitHub: `npx --yes github:fitzss/gitbills#v0.12.1`
-runs it once and `npm install --global --ignore-scripts github:fitzss/gitbills#v0.12.1` keeps it. Never install
+`uvx --from gitbills==0.12.2 gitbills` runs it once and `pipx install gitbills==0.12.2` keeps it installed. The npm name
+is not published by this project, so Node takes the tagged release from GitHub: `npx --yes github:fitzss/gitbills#v0.12.2`
+runs it once and `npm install --global --ignore-scripts github:fitzss/gitbills#v0.12.2` keeps it. Never install
 `gitbills` from npm by name.
 
 ## preflight
@@ -13,8 +13,9 @@ runs it once and `npm install --global --ignore-scripts github:fitzss/gitbills#v
 Without `--diff` or `--base`, `preflight` checks the working tree against the merge base with `upstream`'s, else
 `origin`'s, default branch, and reads `AGENTS.md` as that base holds it, so a change cannot relax its own policy.
 `--markdown` prints a two-line receipt for the pull request description; `--json` prints the whole
-`gitbills-preflight/1` report. Signals name the rule, file, line and a one-line fix, never the matched text, and code
-nobody can read (a binary or padded file that runs) blocks.
+`gitbills-preflight/1` report; `--sarif` prints SARIF 2.1.0 for code scanning; and `--junit` prints JUnit XML, one
+`<testcase>` per finding, so a CI test reporter shows the findings on the pull request. Signals name the rule, file,
+line and a one-line fix, never the matched text, and code nobody can read (a binary or padded file that runs) blocks.
 
 What it checks: the [14 security rules](rules.md) (leaked keys, Trojan Source, prompt injection, reverse shells,
 download-to-shell pipes, workflow injection, command and SQL injection, `eval`, SSRF, path traversal, unsafe
@@ -124,12 +125,12 @@ cycle-canceling par set-off batches (`gitbills-clearing-batch/1`) offline or rea
   branch passes.
 - A [VS Code, Cursor and Windsurf extension](../integrations/vscode/README.md) shows the branch's verdict in the
   status bar and copies the receipt.
-- A devcontainer feature, `"ghcr.io/fitzss/gitbills/gitbills:0": {"version": "0.12.1"}`, installs that tag.
+- A devcontainer feature, `"ghcr.io/fitzss/gitbills/gitbills:0": {"version": "0.12.2"}`, installs that tag.
 
 ## SDK
 
-`evaluatePreflight({diff, title, body, policy, repo, prNumber})` (`npm install github:fitzss/gitbills#v0.12.1`) and
-`evaluate_preflight(diff, title=..., body=..., policy=...)` (`pip install gitbills==0.12.1`)
+`evaluatePreflight({diff, title, body, policy, repo, prNumber})` (`npm install github:fitzss/gitbills#v0.12.2`) and
+`evaluate_preflight(diff, title=..., body=..., policy=...)` (`pip install gitbills==0.12.2`)
 return the same `gitbills-preflight/1` report; shared vectors in [test/vectors](../test/vectors) hold them to it.
 `parsePolicy` / `parse_policy` read an AGENTS.md text the same way in both, and `proveCheckout({cwd, base, command})` /
 `prove_checkout(cwd, base, command)` return the same `gitbills-proof/1` proof. How git, files and the network are handled:
