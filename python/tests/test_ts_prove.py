@@ -122,7 +122,7 @@ class TsProveTest(unittest.TestCase):
             )
             cmd = [sys.executable, '-c', 'import sys; print("PASS"); sys.exit(0)']
             res = prove_checkout(cwd=tmp, base='main', command=cmd)
-            self.assertEqual(res['verdict'], 'tautological')
+            self.assertEqual(res['verdict'], 'tautological_test')
             self.assertEqual(res['fail_before']['exit_code'], 0)
             self.assertIsNone(res['pass_after'])
         finally:

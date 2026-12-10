@@ -152,7 +152,7 @@ test('proveCheckout yields tautological when TypeScript/Jest test passes on unpa
     const mockRunner = [process.execPath, '-e', 'console.log("PASS src/calc.spec.ts (tautological)"); process.exit(0);'];
     const nodeRes = await proveCheckout({cwd: tmpDir, base: 'main', command: mockRunner});
     const pyRes = runPythonProve(tmpDir, mockRunner);
-    assert.equal(nodeRes.verdict, 'tautological');
+    assert.equal(nodeRes.verdict, 'tautological_test');
     assert.equal(nodeRes.fail_before.exit_code, 0);
     assert.equal(nodeRes.pass_after, null);
     assert.deepEqual(normalizeProof(pyRes), normalizeProof(nodeRes));
