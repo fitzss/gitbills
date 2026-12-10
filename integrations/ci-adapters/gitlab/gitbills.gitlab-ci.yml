@@ -1,0 +1,22 @@
+# GitLab CI job template for merge request pipelines.
+# Include this file from your project's .gitlab-ci.yml.
+# Release pin lives in one place: GITBILLS_PIP_SPEC.
+
+variables:
+  GITBILLS_PIP_SPEC: "gitbills==0.13.0"
+
+gitbills-preflight:
+  image: python:3.12-slim
+  stage: test
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends git >/dev/null
+    - pip install --no-cache-dir "$GITBILLS_PIP_SPEC"
+  script:
+    - sh integrations/ci-adapters/gitbills-ci.sh
+  artifacts:
+    when: always
+    paths:
+      - gitbills-preflight.json
+    expire_in: 14 days

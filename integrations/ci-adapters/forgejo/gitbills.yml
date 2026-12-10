@@ -1,0 +1,45 @@
+# Forgejo / Codeberg Actions workflow example for pull_request events.
+# Copy to .forgejo/workflows/gitbills.yml in your repository.
+# Release pin lives in one place: GITBILLS_PIP_SPEC.
+# Untrusted PR metadata is read from GITHUB_EVENT_PATH by gitbills-ci.sh,
+# never interpolated into run: via expressions.
+
+name: GitBills Preflight
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+env:
+  GITBILLS_PIP_SPEC: "gitbills==0.13.0"
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned gitbills
+        run: pip install --no-cache-dir "$GITBILLS_PIP_SPEC"
+
+      - name: Run GitBills preflight
+        run: sh integrations/ci-adapters/gitbills-ci.sh
+
+      - name: Upload preflight receipt
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d2962f4752f3646cd9 # v7.0.2
+        with:
+          name: gitbills-preflight
+          path: gitbills-preflight.json
+          if-no-files-found: ignore
