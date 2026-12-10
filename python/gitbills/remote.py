@@ -1050,6 +1050,151 @@ def format_work_markdown(w) -> str:
     return '\n'.join(lines)
 
 
+
+POST_BOUNTY_PROTOCOL = 'gitbills-work-bill/1'
+POST_BOUNTY_ECOSYSTEMS = ('python', 'js', 'ts', 'go', 'rust', 'js+python', 'lua', 'other')
+_ISSUE_URL_RE = re.compile(r'^https://github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/([A-Za-z0-9._-]{1,100})/issues/([1-9][0-9]{0,9})\Z')
+_PRINTABLE_ASCII_RE = re.compile(r'^[\x20-\x7e]+\Z')
+
+
+def clean_issue_url(v) -> tuple:
+    if not isinstance(v, str):
+        fail('invalid_field', 'issue_url must match https://github.com/OWNER/REPO/issues/N.')
+    m = _ISSUE_URL_RE.match(v.strip())
+    if not m:
+        fail('invalid_field', 'issue_url must match https://github.com/OWNER/REPO/issues/N.')
+    repo = clean_repo('%s/%s' % (m.group(1), m.group(2)))
+    issue_number = int(m.group(3))
+    if issue_number < 1 or issue_number > _SAFE_INT_MAX:
+        fail('invalid_field', 'issue_url must include a positive integer issue number.')
+    return ('https://github.com/%s/issues/%d' % (repo, issue_number), repo, issue_number)
+
+
+def clean_bounty_credits(v) -> int:
+    if v is None or v == '':
+        return 5
+    if isinstance(v, bool):
+        fail('invalid_field', 'credits must be an integer between 1 and 10000.')
+    if isinstance(v, int):
+        n = v
+    elif isinstance(v, str) and re.match(r'^[0-9]+\Z', v.strip()):
+        n = int(v.strip())
+    else:
+        fail('invalid_field', 'credits must be an integer between 1 and 10000.')
+    if n < 1 or n > 10000:
+        fail('invalid_field', 'credits must be an integer between 1 and 10000.')
+    return n
+
+
+def clean_bounty_ecosystem(v):
+    if v is None:
+        return None
+    if not isinstance(v, str) or v not in POST_BOUNTY_ECOSYSTEMS:
+        fail('invalid_field', 'ecosystem must be one of: %s.' % ', '.join(POST_BOUNTY_ECOSYSTEMS))
+    return v
+
+
+def clean_bounty_cmd(v):
+    if v is None:
+        return None
+    if not isinstance(v, str):
+        fail('invalid_field', 'cmd must be a non-empty printable ASCII string (1 to 512 chars).')
+    t = v.strip()
+    if len(t) < 1 or len(t) > 512 or not _PRINTABLE_ASCII_RE.match(t):
+        fail('invalid_field', 'cmd must be a non-empty printable ASCII string (1 to 512 chars).')
+    return t
+
+
+def normalize_posted_bounty(j, issue_url: str, repo: str, issue_number: int, credits: int = 5,
+                            cmd=None, ecosystem=None, handle=None, origin: str = DEFAULT_ORIGIN,
+                            status_code: int = 201) -> dict:
+    """Normalize gitbills.com post-bounty JSON into gitbills-work-bill/1 (src/remote.js normalizePostedBounty)."""
+    j = j if _is_obj(j) else {}
+    bill_raw = j.get('bill_id')
+    wb_raw = j.get('work_bill_id')
+    id_raw = j.get('id')
+    bill_id = (bill_raw.strip() if isinstance(bill_raw, str) and bill_raw.strip()
+               else wb_raw.strip() if isinstance(wb_raw, str) and wb_raw.strip()
+               else id_raw.strip() if isinstance(id_raw, str) and id_raw.strip() else '')
+    st_raw = j.get('status')
+    st = st_raw.strip() if isinstance(st_raw, str) and st_raw.strip() else ('created' if status_code == 201 else 'registered')
+    cr_raw = j.get('credits')
+    out_credits = cr_raw if isinstance(cr_raw, int) and not isinstance(cr_raw, bool) and 1 <= cr_raw <= 10000 else credits
+    eco_raw = j.get('ecosystem')
+    out_eco = eco_raw if isinstance(eco_raw, str) and eco_raw in POST_BOUNTY_ECOSYSTEMS else ecosystem
+    cmd_raw = j.get('cmd')
+    out_cmd = cmd_raw.strip() if isinstance(cmd_raw, str) and cmd_raw.strip() else cmd
+    wu_raw = j.get('work_url')
+    work_url = wu_raw if isinstance(wu_raw, str) and _SAFE_BADGE_URL_RE.match(wu_raw) else '%s/work' % origin
+    ae_raw = j.get('already_exists')
+    already_exists = ae_raw if isinstance(ae_raw, bool) else (status_code == 200)
+    return {
+        'protocol': POST_BOUNTY_PROTOCOL,
+        'ok': True,
+        'status': st,
+        'bill_id': bill_id,
+        'issue_url': issue_url,
+        'repo': repo,
+        'issue_number': issue_number,
+        'credits': out_credits,
+        'ecosystem': out_eco,
+        'cmd': out_cmd,
+        'handle': handle,
+        'work_url': work_url,
+        'already_exists': already_exists,
+    }
+
+
+def post_bounty(issue_url, credits=5, cmd=None, ecosystem=None, handle=None, origin: str = DEFAULT_ORIGIN, opener=None) -> dict:
+    """Register a cross-repo Work Bill via POST ${origin}/pilot/v1/gitbills/work/register."""
+    canonical_url, repo, issue_number = clean_issue_url(issue_url)
+    clean_cr = clean_bounty_credits(credits)
+    clean_cmd = clean_bounty_cmd(cmd)
+    clean_eco = clean_bounty_ecosystem(ecosystem)
+    clean_h = clean_self_vouch_handle(handle)
+    base = clean_origin(origin)
+    payload = {
+        'issue_url': canonical_url,
+        'repo': repo,
+        'issue_number': issue_number,
+        'credits': clean_cr,
+    }
+    if clean_cmd is not None:
+        payload['cmd'] = clean_cmd
+    if clean_eco is not None:
+        payload['ecosystem'] = clean_eco
+    if clean_h is not None:
+        payload['handle'] = clean_h
+    url = '%s/pilot/v1/gitbills/work/register' % base
+    r = request_json(url, method='POST', body=json.dumps(payload, separators=(',', ':')),
+                     headers={'content-type': 'application/json'}, opener=opener)
+    if r['status'] < 200 or r['status'] >= 300:
+        _http_fail(r['status'], urllib.parse.urlparse(url).netloc, 'post-bounty')
+    if not _is_obj(r['json']):
+        fail('invalid_response', 'gitbills.com answered without a JSON object.')
+    return normalize_posted_bounty(
+        r['json'], canonical_url, repo, issue_number, clean_cr,
+        clean_cmd, clean_eco, clean_h, base, r['status'],
+    )
+
+
+def format_posted_bounty_terminal(b) -> str:
+    """Terminal summary for a registered work bill (src/remote.js formatPostedBountyTerminal)."""
+    lines = [
+        'GitBills work bill: %s#%d (%d credits, %s)' % (b['repo'], b['issue_number'], b['credits'], b['status']),
+        '  Bill ID: %s' % (b['bill_id'] or 'pending'),
+        '  Issue: %s' % b['issue_url'],
+        '  Work URL: %s' % b['work_url'],
+    ]
+    if b.get('ecosystem'):
+        lines.append('  Ecosystem: %s' % b['ecosystem'])
+    if b.get('cmd'):
+        lines.append('  Verify cmd: %s' % b['cmd'])
+    if b.get('handle'):
+        lines.append('  Handle: %s' % b['handle'])
+    return '\n'.join(lines)
+
+
 def remote_options(env) -> dict:
     """The online options from GITBILLS_ORIGIN, GITBILLS_GITHUB_API and GITHUB_TOKEN or GH_TOKEN (src/remote.js)."""
     return {'origin': clean_origin(env.get('GITBILLS_ORIGIN')), 'github_api': clean_api_base(env.get('GITBILLS_GITHUB_API')),

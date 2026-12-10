@@ -717,6 +717,137 @@ export function formatWorkMarkdown(w) {
   return lines.join('\n');
 }
 
+
+// post-bounty: permissionless cross-repo Work Bill syndication (POST ${origin}/pilot/v1/gitbills/work/register).
+export const POST_BOUNTY_PROTOCOL = 'gitbills-work-bill/1';
+export const POST_BOUNTY_ECOSYSTEMS = Object.freeze(['python', 'js', 'ts', 'go', 'rust', 'js+python', 'lua', 'other']);
+const ISSUE_URL_RE = /^https:\/\/github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100})\/issues\/([1-9][0-9]{0,9})$/;
+
+export function cleanIssueUrl(v) {
+  if (typeof v !== 'string') fail('invalid_field', 'issue_url must match https://github.com/OWNER/REPO/issues/N.');
+  const m = ISSUE_URL_RE.exec(v.trim());
+  if (!m) fail('invalid_field', 'issue_url must match https://github.com/OWNER/REPO/issues/N.');
+  const repo = cleanRepo(`${m[1]}/${m[2]}`);
+  const issueNumber = Number(m[3]);
+  if (!Number.isSafeInteger(issueNumber) || issueNumber < 1) {
+    fail('invalid_field', 'issue_url must include a positive integer issue number.');
+  }
+  return {issueUrl: `https://github.com/${repo}/issues/${issueNumber}`, repo, issueNumber};
+}
+
+export function cleanBountyCredits(v) {
+  if (v === null || v === undefined || v === '') return 5;
+  if (typeof v === 'boolean') fail('invalid_field', 'credits must be an integer between 1 and 10000.');
+  const n = typeof v === 'number' ? v : (typeof v === 'string' && /^[0-9]+$/.test(v.trim()) ? Number(v.trim()) : NaN);
+  if (!Number.isSafeInteger(n) || n < 1 || n > 10000) {
+    fail('invalid_field', 'credits must be an integer between 1 and 10000.');
+  }
+  return n;
+}
+
+export function cleanBountyEcosystem(v) {
+  if (v === null || v === undefined) return null;
+  if (typeof v !== 'string' || !POST_BOUNTY_ECOSYSTEMS.includes(v)) {
+    fail('invalid_field', `ecosystem must be one of: ${POST_BOUNTY_ECOSYSTEMS.join(', ')}.`);
+  }
+  return v;
+}
+
+export function cleanBountyCmd(v) {
+  if (v === null || v === undefined) return null;
+  if (typeof v !== 'string') fail('invalid_field', 'cmd must be a non-empty printable ASCII string (1 to 512 chars).');
+  const t = v.trim();
+  if (t.length < 1 || t.length > 512 || !/^[\x20-\x7e]+$/.test(t)) {
+    fail('invalid_field', 'cmd must be a non-empty printable ASCII string (1 to 512 chars).');
+  }
+  return t;
+}
+
+export function normalizePostedBounty(json, {issueUrl, repo, issueNumber, credits = 5, cmd = null, ecosystem = null, handle = null, origin = DEFAULT_ORIGIN, statusCode = 201}) {
+  const j = isObj(json) ? json : {};
+  const billId = typeof j.bill_id === 'string' && j.bill_id.trim()
+    ? j.bill_id.trim()
+    : typeof j.work_bill_id === 'string' && j.work_bill_id.trim()
+      ? j.work_bill_id.trim()
+      : typeof j.id === 'string' && j.id.trim() ? j.id.trim() : '';
+  const st = typeof j.status === 'string' && j.status.trim()
+    ? j.status.trim()
+    : statusCode === 201 ? 'created' : 'registered';
+  const outCredits = Number.isSafeInteger(j.credits) && j.credits >= 1 && j.credits <= 10000 ? j.credits : credits;
+  const outEco = typeof j.ecosystem === 'string' && POST_BOUNTY_ECOSYSTEMS.includes(j.ecosystem) ? j.ecosystem : ecosystem;
+  const outCmd = typeof j.cmd === 'string' && j.cmd.trim() ? j.cmd.trim() : cmd;
+  const workUrl = typeof j.work_url === 'string' && /^https?:\/\/[^\s<>()"']{1,512}$/.test(j.work_url)
+    ? j.work_url
+    : `${origin}/work`;
+  const alreadyExists = typeof j.already_exists === 'boolean' ? j.already_exists : statusCode === 200;
+  return {
+    protocol: POST_BOUNTY_PROTOCOL,
+    ok: true,
+    status: st,
+    bill_id: billId,
+    issue_url: issueUrl,
+    repo,
+    issue_number: issueNumber,
+    credits: outCredits,
+    ecosystem: outEco,
+    cmd: outCmd,
+    handle,
+    work_url: workUrl,
+    already_exists: alreadyExists,
+  };
+}
+
+export async function postBounty({issueUrl, credits = 5, cmd = null, ecosystem = null, handle = null, origin = DEFAULT_ORIGIN, fetchImpl} = {}) {
+  const parsed = cleanIssueUrl(issueUrl);
+  const cleanCr = cleanBountyCredits(credits);
+  const cleanCmd = cleanBountyCmd(cmd);
+  const cleanEco = cleanBountyEcosystem(ecosystem);
+  const cleanH = cleanSelfVouchHandle(handle);
+  const base = cleanOrigin(origin);
+  const payload = {
+    issue_url: parsed.issueUrl,
+    repo: parsed.repo,
+    issue_number: parsed.issueNumber,
+    credits: cleanCr,
+  };
+  if (cleanCmd !== null) payload.cmd = cleanCmd;
+  if (cleanEco !== null) payload.ecosystem = cleanEco;
+  if (cleanH !== null) payload.handle = cleanH;
+  const url = `${base}/pilot/v1/gitbills/work/register`;
+  const r = await requestJson(url, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+    headers: {'content-type': 'application/json'},
+    fetchImpl,
+  });
+  if (r.status < 200 || r.status >= 300) httpFail(r.status, new URL(url).host, 'post-bounty');
+  if (!isObj(r.json)) fail('invalid_response', 'gitbills.com answered without a JSON object.');
+  return normalizePostedBounty(r.json, {
+    issueUrl: parsed.issueUrl,
+    repo: parsed.repo,
+    issueNumber: parsed.issueNumber,
+    credits: cleanCr,
+    cmd: cleanCmd,
+    ecosystem: cleanEco,
+    handle: cleanH,
+    origin: base,
+    statusCode: r.status,
+  });
+}
+
+export function formatPostedBountyTerminal(b) {
+  const lines = [
+    `GitBills work bill: ${b.repo}#${b.issue_number} (${b.credits} credits, ${b.status})`,
+    `  Bill ID: ${b.bill_id || 'pending'}`,
+    `  Issue: ${b.issue_url}`,
+    `  Work URL: ${b.work_url}`,
+  ];
+  if (b.ecosystem) lines.push(`  Ecosystem: ${b.ecosystem}`);
+  if (b.cmd) lines.push(`  Verify cmd: ${b.cmd}`);
+  if (b.handle) lines.push(`  Handle: ${b.handle}`);
+  return lines.join('\n');
+}
+
 /** The online options from GITBILLS_ORIGIN, GITBILLS_GITHUB_API and GITHUB_TOKEN or GH_TOKEN. */
 export const remoteOptions = (env, fetchImpl) => ({origin: cleanOrigin(env.GITBILLS_ORIGIN), githubApi: cleanApiBase(env.GITBILLS_GITHUB_API),
   token: env.GITHUB_TOKEN || env.GH_TOKEN || null, fetchImpl});

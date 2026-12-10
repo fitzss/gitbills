@@ -110,7 +110,7 @@ class Wave97Tests(unittest.TestCase):
 
     def test_protocols_aliases_scorecard_tick_and_repo_map(self):
         self.assertEqual(VERSION, '0.13.0')
-        self.assertEqual(len(MCP_TOOLS), 23)
+        self.assertEqual(len(MCP_TOOLS), 24)
         self.assertIs(MCP_SERVER_TOOLS, MCP_TOOLS)
         self.assertIs(tickClearing, tick_clearing)
         self.assertIs(fetchParScorecard, fetch_par_scorecard)
@@ -503,7 +503,7 @@ class Wave97Tests(unittest.TestCase):
 
             # 5. All 14 MCP tools
             m_list = handle_mcp_message({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'}, env=env)
-            self.assertEqual(len(m_list['result']['tools']), 23)
+            self.assertEqual(len(m_list['result']['tools']), 24)
 
             m_feed = handle_mcp_message({
                 'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call',

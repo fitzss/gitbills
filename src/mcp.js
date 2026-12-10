@@ -24,7 +24,7 @@ import {PEER_REVIEW_PROTOCOL, REVIEW_REQUEST_PROTOCOL, createPeerReview, createR
   fetchReviewRequests, postPeerReview, postReviewRequest, runAdversarialDiffReview, verifyPeerReview,
   verifyReviewRequest} from './review.js';
 import {fetchWorkerFeed, loadRepoCommandMap, runWorkerTick} from './worker.js';
-import {remoteOptions, fetchRemotePolicy, fetchTriage, fillHeadShas, fetchStanding, fetchPassport, cleanClearingTx, cleanSelfVouchHandle, postSelfVouch, fetchWork} from './remote.js';
+import {remoteOptions, fetchRemotePolicy, fetchTriage, fillHeadShas, fetchStanding, fetchPassport, cleanBountyCmd, cleanBountyCredits, cleanBountyEcosystem, cleanClearingTx, cleanIssueUrl, cleanSelfVouchHandle, postBounty, postSelfVouch, fetchWork} from './remote.js';
 import {asciiJson, decodeUtf8, displayText, fail, GitBillsError} from './text.js';
 
 export const MCP_VERSIONS = Object.freeze(['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']);
@@ -309,6 +309,14 @@ export const MCP_TOOLS = [
       handle: str('Optional contributor handle'),
       origin: str('Optional GitBills server origin URL')},
     ['pr_ref', 'clearing_tx_id', 'github_login'], true, false),
+  tool('gitbills_post_bounty', 'Register a GitHub issue on the GitBills cross-repo Work Bill board (POST /pilot/v1/gitbills/work/register).',
+    {issue_url: str('GitHub issue URL (https://github.com/OWNER/REPO/issues/N)'),
+      credits: {type: 'integer', minimum: 1, maximum: 10000, default: 5, description: 'Bounty credits (integer 1..10000, default 5)'},
+      cmd: str('Optional verification command text'),
+      ecosystem: str('Optional ecosystem (python|js|ts|go|rust|js+python|lua|other)'),
+      handle: str('Optional contributor or maintainer handle'),
+      origin: str('Optional GitBills server origin URL')},
+    ['issue_url'], true, false),
 ];
 const ABS_RE = process.platform === 'win32' ? /^[A-Za-z]:[\\/]/ : /^\//;
 const absDir = p => {
@@ -333,6 +341,23 @@ async function callTool(t, a, env, fetchImpl) {
       prRef: `${pr.repo}#${pr.number}`,
       clearingTxId: txId,
       githubLogin: login,
+      handle,
+      origin,
+      fetchImpl: o.fetchImpl,
+    });
+  }
+  if (t.name === 'gitbills_post_bounty') {
+    const parsed = cleanIssueUrl(v('issue_url'));
+    const credits = a.credits === undefined || a.credits === null ? 5 : cleanBountyCredits(a.credits);
+    const cmd = cleanBountyCmd(v('cmd'));
+    const ecosystem = cleanBountyEcosystem(v('ecosystem'));
+    const handle = cleanSelfVouchHandle(v('handle'));
+    const origin = v('origin') === null ? o.origin : cleanOrigin(v('origin'));
+    return postBounty({
+      issueUrl: parsed.issueUrl,
+      credits,
+      cmd,
+      ecosystem,
       handle,
       origin,
       fetchImpl: o.fetchImpl,

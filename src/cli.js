@@ -11,7 +11,7 @@ import {cleanRepo, cleanLogin, cleanSha, parsePrRef, vouchCommand} from './vouch
 import {VERSION} from './version.js';
 import {remoteOptions, fetchRemotePolicy, formatServerPolicy, fetchTriage, fillHeadShas, formatTriageTerminal, formatTriageMarkdown,
   fetchReceipt, formatReceiptTerminal, formatReceiptMarkdown, fetchStanding, formatStandingTerminal, formatStandingMarkdown,
-  cleanClearingTx, cleanSelfVouchHandle, fetchPassport, formatPassportTerminal, formatPassportMarkdown, formatSelfVouchTerminal, postSelfVouch,
+  cleanBountyCmd, cleanBountyCredits, cleanBountyEcosystem, cleanClearingTx, cleanIssueUrl, cleanSelfVouchHandle, fetchPassport, formatPassportTerminal, formatPassportMarkdown, formatPostedBountyTerminal, formatSelfVouchTerminal, postBounty, postSelfVouch,
   fetchWork, formatWorkTerminal, formatWorkMarkdown} from './remote.js';
 import {serveMcp} from './mcp.js';
 import {proveCheckout, formatProofTerminal} from './prove.js';
@@ -69,6 +69,7 @@ Usage:
   gitbills standing LOGIN [--json | --markdown]
   gitbills passport LOGIN [--markdown | --json]
   gitbills self-vouch OWNER/REPO#N --tx HEX --login LOGIN [--handle H] [--origin URL] [--json]
+  gitbills post-bounty ISSUE_URL [--credits N] [--cmd TEXT] [--ecosystem ECO] [--handle H] [--origin URL] [--json]
   gitbills work [--repo OWNER/REPO] [--limit N] [--origin URL] [--json | --markdown]
   gitbills prove [--base REF] [--sandbox none|bwrap|auto] [--ro-bind DIR]... [--test-file PATH]... [--timeout SEC] [--json | --markdown] -- PROGRAM [ARGS...]
   gitbills attest [run | verify <FILE|-> | list] [--pr N|OWNER/REPO#N] [--trailer] [--post] [--json] [-- PROGRAM...]
@@ -119,6 +120,7 @@ A pull request's commit-pinned GitBills receipt and badge Markdown.`,
   vouch: `Usage: gitbills vouch OWNER/REPO#N SHA [--scout] [--post]
 The vouch comment for one exact 40-hex commit (short SHAs are refused); --post checks the head and posts it with gh.`,
   'self-vouch': `Usage: gitbills self-vouch OWNER/REPO#N --tx <8..64hex> --login <github_login> [--handle H] [--origin URL] [--json]\n\nSubmit a zero-capital Suffolk self-vouch for a pull request.`,
+  'post-bounty': `Usage: gitbills post-bounty <issue_url> [--credits N] [--cmd TEXT] [--ecosystem ECO] [--handle H] [--origin URL] [--json]\n\nRegister a GitHub issue on the GitBills cross-repo Work Bill board.`,
   passport: `Usage: gitbills passport LOGIN [--markdown | --json]
 Fetch a contributor's verified GitBills Credibility Passport and embeddable README shield.`,
   work: `Usage: gitbills work [--repo OWNER/REPO] [--limit N] [--origin URL] [--json | --markdown]
@@ -526,6 +528,31 @@ async function cmdSelfVouch(args, ctx) {
     fetchImpl: o.fetchImpl,
   });
   ctx.out(opts['--json'] ? asciiJson(res) : formatSelfVouchTerminal(res));
+  return 0;
+}
+
+
+async function cmdPostBounty(args, ctx) {
+  const {opts, pos} = parseArgs(args, {values: ['--credits', '--cmd', '--ecosystem', '--handle', '--origin'], bools: ['--json']});
+  if (opts['--help']) { ctx.out(HELP['post-bounty']); return 0; }
+  if (pos.length !== 1) usage('name one GitHub issue URL: gitbills post-bounty https://github.com/OWNER/REPO/issues/N');
+  const parsed = cleanIssueUrl(pos[0]);
+  const credits = opts['--credits'] !== undefined ? cleanBountyCredits(opts['--credits']) : 5;
+  const cmd = opts['--cmd'] !== undefined ? cleanBountyCmd(opts['--cmd']) : null;
+  const ecosystem = opts['--ecosystem'] !== undefined ? cleanBountyEcosystem(opts['--ecosystem']) : null;
+  const handle = opts['--handle'] !== undefined ? cleanSelfVouchHandle(opts['--handle']) : null;
+  const o = remoteOpts(ctx);
+  const origin = opts['--origin'] !== undefined ? cleanOrigin(opts['--origin']) : o.origin;
+  const res = await postBounty({
+    issueUrl: parsed.issueUrl,
+    credits,
+    cmd,
+    ecosystem,
+    handle,
+    origin,
+    fetchImpl: o.fetchImpl,
+  });
+  ctx.out(opts['--json'] ? asciiJson(res) : formatPostedBountyTerminal(res));
   return 0;
 }
 
@@ -2123,7 +2150,7 @@ async function cmdMcp(args, ctx) {
   return serveMcp({input: ctx.stdin, output: ctx.stdout, env: ctx.env, fetchImpl: ctx.fetchImpl});
 }
 
-const COMMANDS = {preflight: cmdPreflight, policy: cmdPolicy, triage: cmdTriage, receipt: cmdReceipt, vouch: cmdVouch, standing: cmdStanding, passport: cmdPassport, 'self-vouch': cmdSelfVouch, work: cmdWork,
+const COMMANDS = {preflight: cmdPreflight, policy: cmdPolicy, triage: cmdTriage, receipt: cmdReceipt, vouch: cmdVouch, standing: cmdStanding, passport: cmdPassport, 'self-vouch': cmdSelfVouch, 'post-bounty': cmdPostBounty, work: cmdWork,
   prove: cmdProve, attest: cmdAttest, observatory: cmdObservatory, observe: cmdObserve, 'verify-request': cmdVerifyRequest,
   review: cmdReview, house: cmdHouse, node: cmdNode, hook: cmdHook, id: cmdId, endorse: cmdEndorse, bill: cmdBill, clear: cmdClear,
   challenge: cmdChallenge, scout: cmdScout, worker: cmdWorker, credit: cmdCredit, mcp: cmdMcp};
