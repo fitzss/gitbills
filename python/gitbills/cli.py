@@ -58,6 +58,7 @@ from .local import (READ_ERRORS, collect_git_diff, detect_github_repo, find_exec
                     read_stdin_bounded, repo_path, safe_read_file)
 from .policy import POLICY_BLOCK, POLICY_PROTOCOL, append_policy_block, format_policy_terminal, parse_policy
 from .mcp import serve_mcp
+from .init_repo import format_init_markdown, format_init_terminal, init_repository
 from .prove import format_proof_terminal, prove_checkout
 from .hook import format_hook_terminal, hook_status, install_hook, uninstall_hook
 from .preflight import MAX_BODY_CHARS, clean_origin, evaluate_preflight, format_preflight_terminal, render_agent_rule
@@ -74,6 +75,7 @@ from .vouch import clean_login, clean_repo, clean_sha, parse_pr_ref, vouch_comma
 USAGE = '''gitbills %s: PR security X-Ray, AGENTS.md policy, queue triage and standing for GitHub pull requests.
 
 Usage:
+  gitbills init [--repo OWNER/REPO] [--cwd DIR] [--dry-run] [--write] [--force] [--private] [--publish-proof] [--action-sha SHA40] [--json | --markdown]
   gitbills preflight [--diff FILE|- | --base REF] [--title TEXT] [--body TEXT | --body-file FILE|-]
                      [--repo OWNER/REPO] [--pr N] [--policy FILE | --no-policy] [--require-linked-issue] [--cwd DIR]
                      [--markdown [--author LOGIN] | --json | --sarif | --junit | --claude-rule]
@@ -137,6 +139,7 @@ A pull request's commit-pinned GitBills receipt and badge Markdown.""",
 The vouch comment for one exact 40-hex commit (short SHAs are refused); --post checks the head and posts it with gh.""",
     'self-vouch': """Usage: gitbills self-vouch OWNER/REPO#N --tx <8..64hex> --login <github_login> [--handle H] [--origin URL] [--json]\n\nSubmit a zero-capital Suffolk self-vouch for a pull request.""",
     'post-bounty': """Usage: gitbills post-bounty <issue_url> [--credits N] [--cmd TEXT] [--ecosystem ECO] [--handle H] [--origin URL] [--json]\n\nRegister a GitHub issue on the GitBills cross-repo Work Bill board.""",
+    'init': """Usage: gitbills init [--repo OWNER/REPO] [--cwd DIR] [--dry-run] [--write] [--force] [--private] [--publish-proof] [--action-sha <40-hex>] [--json | --markdown]\n\nBootstrap any repository with .mcp.json, .vscode/mcp.json, AGENTS.md, SHA-pinned anti-tautology.yml CI gate, and PR template.""",
     'submit-work': """Usage: gitbills submit-work --pr <url|OWNER/REPO#N> --login <github_login> [--bill-id gbw_...] [--issue-url URL] [--obs gbo_...] [--sha <40-hex>] [--summary TEXT] [--origin URL] [--json | --markdown]\n\nClaim a native or cross-repo GitBills Work Bill with execution proof.""",
     'passport': """Usage: gitbills passport LOGIN [--markdown | --json]
 Fetch a contributor's verified GitBills Credibility Passport and embeddable README shield.""",
@@ -650,6 +653,40 @@ def _cmd_post_bounty(args, ctx):
     ctx['out'](ascii_json(res) if opts.get('--json') else format_posted_bounty_terminal(res))
     return 0
 
+
+
+def _cmd_init(args, ctx):
+    opts, pos = _parse_args(
+        args,
+        ['--repo', '--cwd', '--action-sha'],
+        ['--dry-run', '--write', '--force', '--private', '--publish-proof', '--json', '--markdown'],
+    )
+    if opts.get('--help'):
+        ctx['out'](HELP['init'])
+        return 0
+    if pos:
+        _usage('init takes flags (--repo, --cwd, --dry-run, --force, --private, --publish-proof), not positional arguments.')
+    if opts.get('--json') and opts.get('--markdown'):
+        _usage('--json and --markdown cannot be used together.')
+    if opts.get('--dry-run') and opts.get('--write'):
+        _usage('--dry-run and --write cannot be used together.')
+    do_write = not bool(opts.get('--dry-run'))
+    res = init_repository(
+        cwd=opts['--cwd'] if '--cwd' in opts else ctx['cwd'],
+        repo=opts['--repo'] if '--repo' in opts else None,
+        private_repo=bool(opts.get('--private')),
+        publish_proof=bool(opts.get('--publish-proof')),
+        write=do_write,
+        force=bool(opts.get('--force')),
+        action_sha=opts['--action-sha'] if '--action-sha' in opts else None,
+    )
+    if opts.get('--json'):
+        ctx['out'](ascii_json(res))
+    elif opts.get('--markdown'):
+        ctx['out'](format_init_markdown(res))
+    else:
+        ctx['out'](format_init_terminal(res))
+    return 0
 
 
 def _cmd_submit_work(args, ctx):
@@ -2533,7 +2570,7 @@ def _cmd_mcp(args, ctx):
     return serve_mcp(ctx['stdin'], ctx['stdout'], ctx['env'], ctx['opener'])
 
 
-_COMMANDS = {'preflight': _cmd_preflight, 'policy': _cmd_policy, 'triage': _cmd_triage, 'receipt': _cmd_receipt,
+_COMMANDS = {'init': _cmd_init, 'preflight': _cmd_preflight, 'policy': _cmd_policy, 'triage': _cmd_triage, 'receipt': _cmd_receipt,
              'vouch': _cmd_vouch, 'standing': _cmd_standing, 'passport': _cmd_passport, 'self-vouch': _cmd_self_vouch, 'post-bounty': _cmd_post_bounty, 'submit-work': _cmd_submit_work, 'work': _cmd_work, 'prove': _cmd_prove, 'attest': _cmd_attest,
              'observatory': _cmd_observatory, 'observe': _cmd_observe, 'verify-request': _cmd_verify_request,
              'review': _cmd_review, 'house': _cmd_house, 'node': _cmd_node,

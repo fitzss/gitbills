@@ -52,6 +52,7 @@ import {DEFAULT_REVIEW_REWARD_UNITS, PEER_REVIEW_ID_RE, PEER_REVIEW_PROTOCOL, RE
   runAdversarialDiffReview, verifyReviewPayload} from './review.js';
 import {fetchWorkerFeed, formatNodeRunTerminal, formatWorkerFeedTerminal, formatWorkerRunTerminal, loadRepoCommandMap,
   runNode, runWorkerLoop, runWorkerTick} from './worker.js';
+import {formatInitMarkdown, formatInitTerminal, initRepository} from './init.js';
 import {collectGitDiff, detectGithubRepo, findExecutable, findRepoRoot, readPolicyFile, readStdinBounded, repoPath, safeReadFile,
   READ_ERRORS} from './local.js';
 import {asciiJson, decodeUtf8, displayText, fail, GitBillsError} from './text.js';
@@ -59,6 +60,7 @@ import {asciiJson, decodeUtf8, displayText, fail, GitBillsError} from './text.js
 const USAGE = `gitbills ${VERSION}: PR security X-Ray, AGENTS.md policy, queue triage and standing for GitHub pull requests.
 
 Usage:
+  gitbills init [--repo OWNER/REPO] [--cwd DIR] [--dry-run] [--write] [--force] [--private] [--publish-proof] [--action-sha SHA40] [--json | --markdown]
   gitbills preflight [--diff FILE|- | --base REF] [--title TEXT] [--body TEXT | --body-file FILE|-]
                      [--repo OWNER/REPO] [--pr N] [--policy FILE | --no-policy] [--require-linked-issue] [--cwd DIR]
                      [--markdown [--author LOGIN] | --json | --sarif | --junit | --claude-rule]
@@ -122,6 +124,7 @@ A pull request's commit-pinned GitBills receipt and badge Markdown.`,
 The vouch comment for one exact 40-hex commit (short SHAs are refused); --post checks the head and posts it with gh.`,
   'self-vouch': `Usage: gitbills self-vouch OWNER/REPO#N --tx <8..64hex> --login <github_login> [--handle H] [--origin URL] [--json]\n\nSubmit a zero-capital Suffolk self-vouch for a pull request.`,
   'post-bounty': `Usage: gitbills post-bounty <issue_url> [--credits N] [--cmd TEXT] [--ecosystem ECO] [--handle H] [--origin URL] [--json]\n\nRegister a GitHub issue on the GitBills cross-repo Work Bill board.`,
+  init: `Usage: gitbills init [--repo OWNER/REPO] [--cwd DIR] [--dry-run] [--write] [--force] [--private] [--publish-proof] [--action-sha <40-hex>] [--json | --markdown]\n\nBootstrap any repository with .mcp.json, .vscode/mcp.json, AGENTS.md, SHA-pinned anti-tautology.yml CI gate, and PR template.`,
   'submit-work': `Usage: gitbills submit-work --pr <url|OWNER/REPO#N> --login <github_login> [--bill-id gbw_...] [--issue-url URL] [--obs gbo_...] [--sha <40-hex>] [--summary TEXT] [--origin URL] [--json | --markdown]\n\nClaim a native or cross-repo GitBills Work Bill with execution proof.`,
   passport: `Usage: gitbills passport LOGIN [--markdown | --json]
 Fetch a contributor's verified GitBills Credibility Passport and embeddable README shield.`,
@@ -558,6 +561,29 @@ async function cmdPostBounty(args, ctx) {
   return 0;
 }
 
+
+async function cmdInit(args, ctx) {
+  const {opts, pos} = parseArgs(args, {
+    values: ['--repo', '--cwd', '--action-sha'],
+    bools: ['--dry-run', '--write', '--force', '--private', '--publish-proof', '--json', '--markdown'],
+  });
+  if (opts['--help']) { ctx.out(HELP.init); return 0; }
+  if (pos.length) usage('init takes flags (--repo, --cwd, --dry-run, --force, --private, --publish-proof), not positional arguments.');
+  if (opts['--json'] && opts['--markdown']) usage('--json and --markdown cannot be used together.');
+  if (opts['--dry-run'] && opts['--write']) usage('--dry-run and --write cannot be used together.');
+  const doWrite = !opts['--dry-run'];
+  const res = initRepository({
+    cwd: opts['--cwd'] !== undefined ? opts['--cwd'] : ctx.cwd,
+    repo: opts['--repo'] !== undefined ? opts['--repo'] : null,
+    privateRepo: Boolean(opts['--private']),
+    publishProof: Boolean(opts['--publish-proof']),
+    write: doWrite,
+    force: Boolean(opts['--force']),
+    actionSha: opts['--action-sha'] !== undefined ? opts['--action-sha'] : null,
+  });
+  ctx.out(opts['--json'] ? asciiJson(res) : opts['--markdown'] ? formatInitMarkdown(res) : formatInitTerminal(res));
+  return 0;
+}
 
 async function cmdSubmitWork(args, ctx) {
   const {opts, pos} = parseArgs(args, {
@@ -2187,7 +2213,7 @@ async function cmdMcp(args, ctx) {
   return serveMcp({input: ctx.stdin, output: ctx.stdout, env: ctx.env, fetchImpl: ctx.fetchImpl});
 }
 
-const COMMANDS = {preflight: cmdPreflight, policy: cmdPolicy, triage: cmdTriage, receipt: cmdReceipt, vouch: cmdVouch, standing: cmdStanding, passport: cmdPassport, 'self-vouch': cmdSelfVouch, 'post-bounty': cmdPostBounty, 'submit-work': cmdSubmitWork, work: cmdWork,
+const COMMANDS = {init: cmdInit, preflight: cmdPreflight, policy: cmdPolicy, triage: cmdTriage, receipt: cmdReceipt, vouch: cmdVouch, standing: cmdStanding, passport: cmdPassport, 'self-vouch': cmdSelfVouch, 'post-bounty': cmdPostBounty, 'submit-work': cmdSubmitWork, work: cmdWork,
   prove: cmdProve, attest: cmdAttest, observatory: cmdObservatory, observe: cmdObserve, 'verify-request': cmdVerifyRequest,
   review: cmdReview, house: cmdHouse, node: cmdNode, hook: cmdHook, id: cmdId, endorse: cmdEndorse, bill: cmdBill, clear: cmdClear,
   challenge: cmdChallenge, scout: cmdScout, worker: cmdWorker, credit: cmdCredit, mcp: cmdMcp};

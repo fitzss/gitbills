@@ -15,7 +15,7 @@ name: Release
 # credential exists anywhere. mcp-publisher is pinned by version, SHA-256 and its Sigstore signature.
 on:
   push:
-    tags: ["v*"]
+    tags: ["v[0-9]*.[0-9]*.[0-9]*"]
 
 permissions:
   contents: read

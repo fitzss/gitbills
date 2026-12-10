@@ -69,7 +69,7 @@ async function runJsMcp(lines, envExtra = {}) {
 }
 
 test('gitbills_post_bounty is registered as 24th MCP tool with write/openWorld annotations', () => {
-  assert.equal(MCP_TOOLS.length, 25);
+  assert.equal(MCP_TOOLS.length, 26);
   const tool = MCP_TOOLS.find(t => t.name === 'gitbills_post_bounty');
   assert.ok(tool, 'gitbills_post_bounty must be in MCP_TOOLS');
   assert.equal(tool.annotations.readOnlyHint, false);

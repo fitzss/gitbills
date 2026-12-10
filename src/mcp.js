@@ -24,6 +24,7 @@ import {PEER_REVIEW_PROTOCOL, REVIEW_REQUEST_PROTOCOL, createPeerReview, createR
   fetchReviewRequests, postPeerReview, postReviewRequest, runAdversarialDiffReview, verifyPeerReview,
   verifyReviewRequest} from './review.js';
 import {fetchWorkerFeed, loadRepoCommandMap, runWorkerTick} from './worker.js';
+import {initRepository} from './init.js';
 import {remoteOptions, fetchRemotePolicy, fetchTriage, fillHeadShas, fetchStanding, fetchPassport, cleanBountyCmd, cleanBountyCredits, cleanBountyEcosystem, cleanClearingTx, cleanIssueUrl, cleanSelfVouchHandle, cleanWorkBillId, cleanWorkObservationId, cleanWorkPrRef, cleanWorkSummary, postBounty, postSelfVouch, submitWork, fetchWork} from './remote.js';
 import {asciiJson, decodeUtf8, displayText, fail, GitBillsError} from './text.js';
 
@@ -327,6 +328,15 @@ export const MCP_TOOLS = [
       summary: str('Optional concise work summary (printable ASCII, 1..512 chars)'),
       origin: str('Optional GitBills server origin URL')},
     ['pr_url', 'contributor_login'], true, false),
+  tool('gitbills_init', 'Bootstrap a repository with .mcp.json, .vscode/mcp.json, AGENTS.md, SHA-pinned anti-tautology.yml CI gate, and PR template (dry-run by default; set write=true to create files).',
+    {cwd: str('Absolute path of the repository root directory'),
+      repo: str('Optional OWNER/REPO slug (auto-detected from .git/config when omitted)'),
+      private_repo: {type: 'boolean', description: 'Private repo mode: strictly refuses publish_proof (zero data egress)'},
+      publish_proof: {type: 'boolean', description: 'Public repos only: opt into posting signed Observatory proofs and Credibility Passports (default false)'},
+      write: {type: 'boolean', description: 'Write files to disk (default false for safe dry-run preview)'},
+      force: {type: 'boolean', description: 'Overwrite existing files (default false)'},
+      action_sha: str('Optional 40-hex commit SHA to pin fitzss/gitbills Action')},
+    ['cwd'], false, false),
 ];
 const ABS_RE = process.platform === 'win32' ? /^[A-Za-z]:[\\/]/ : /^\//;
 const absDir = p => {
@@ -392,6 +402,21 @@ async function callTool(t, a, env, fetchImpl) {
       summary,
       origin,
       fetchImpl: o.fetchImpl,
+    });
+  }
+  if (t.name === 'gitbills_init') {
+    const cwd = absDir(v('cwd'));
+    for (const bk of ['private_repo', 'publish_proof', 'write', 'force']) {
+      if (a[bk] !== undefined && typeof a[bk] !== 'boolean') fail('invalid_field', `${bk} must be a boolean.`);
+    }
+    return initRepository({
+      cwd,
+      repo: v('repo'),
+      privateRepo: Boolean(a.private_repo),
+      publishProof: Boolean(a.publish_proof),
+      write: Boolean(a.write),
+      force: Boolean(a.force),
+      actionSha: v('action_sha'),
     });
   }
   if (t.name === 'gitbills_list_bounties') {

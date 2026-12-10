@@ -12,11 +12,11 @@ the Markdown receipt to the job log, and exits with preflight's own status code
 Every template pins the release in one place:
 
 ```yaml
-GITBILLS_PIP_SPEC: "gitbills==0.16.0"
+GITBILLS_PIP_SPEC: "gitbills==0.17.0"
 ```
 
-Install commands always pin to `gitbills==0.16.0` (or
-`npx --yes github:fitzss/gitbills#v0.16.0`). No script downloads and pipes to a
+Install commands always pin to `gitbills==0.17.0` (or
+`npx --yes github:fitzss/gitbills#v0.17.0`). No script downloads and pipes to a
 shell, and no workflow interpolates untrusted PR fields into `run:`.
 
 ## GitLab CI
@@ -32,7 +32,7 @@ Or include it from the pinned release tag:
 
 ```yaml
 include:
-  - remote: "https://raw.githubusercontent.com/fitzss/gitbills/v0.16.0/integrations/ci-adapters/gitlab/gitbills.gitlab-ci.yml"
+  - remote: "https://raw.githubusercontent.com/fitzss/gitbills/v0.17.0/integrations/ci-adapters/gitlab/gitbills.gitlab-ci.yml"
 ```
 
 Mapped GitLab variables:

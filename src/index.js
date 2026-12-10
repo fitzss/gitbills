@@ -27,4 +27,5 @@ export * from './observatory.js';
 export * from './house.js';
 export * from './review.js';
 export * from './worker.js';
+export * from './init.js';
 export {main} from './cli.js';

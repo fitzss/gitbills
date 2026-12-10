@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.17.0
+- Added one-command `gitbills init` CLI and 26th stdio MCP tool `gitbills_init` (Node <-> Python byte-for-byte parity) to bootstrap any public or private repository with `.mcp.json`, `.vscode/mcp.json`, executable `AGENTS.md`, SHA-pinned `.github/workflows/anti-tautology.yml`, and `.github/PULL_REQUEST_TEMPLATE.md` offline with zero dependencies and fail-closed `--private` + `--publish-proof` protection.
+- Narrowed `.github/workflows/release.yml` tag trigger to semantic `vX.Y.Z` tags so floating `v0` major tag updates do not trigger false release runs.
+
 ## 0.16.0
 
 - **Anti-Tautology `FAIL -> PASS` GitHub Action (`prove-command: auto`)**: Auto-detects `npm test` / `node --test` / `pytest` / `unittest` / `cargo test` / `go test ./...` offline across public and private repos, blocks tautological `PASS -> PASS` tests with clear diagnostic callouts, and adds optional `fail-on-fix-failed`.
