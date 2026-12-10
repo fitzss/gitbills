@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.18.0
+- Streamlined `gitbills init` and `gitbills_init` (Node <-> Python byte-for-byte parity) to write only the single lean SHA-pinned `.github/workflows/anti-tautology.yml` file by default (`INIT_DEFAULT_ACTION_SHA` bumped to `v0.17.0` `98372767e7d187420b70f8f8aafcf1b9fb5c53bb`), adding explicit `--all`, `--mcp`, `--agents-md`, and `--pr-template` (`all`, `mcp`, `agents_md`, `pr_template`) opt-in flags and removing clearing-tx jargon from generated templates.
+- Collapsed default `gitbills mcp` `tools/list` to 5 focused core tools (`gitbills_preflight`, `gitbills_triage`, `gitbills_standing`, `gitbills_list_bounties`, `gitbills_prove`) via `--toolset core|full` and `GITBILLS_MCP_TOOLSET` (`MCP_TOOLSETS`, `MCP_CORE_TOOL_NAMES`, `MCP_CORE_TOOLS`, `resolveMcpTools` / `resolve_mcp_tools`), while keeping `MCP_TOOLS` (all 26 tools) exported and always dispatching all 26 tools on `tools/call`.
+- Refocused front-door `README.md`, `docs/mcp.md`, `llms-install.md`, `SKILL.md` / `skills/gitbills/SKILL.md`, and `.github/PULL_REQUEST_TEMPLATE.md` around anti-tautology `FAIL -> PASS` verification, 14-rule Security X-Ray, 1-command `gitbills init`, and the 5-tool default MCP server.
+
 ## 0.17.0
 - Added one-command `gitbills init` CLI and 26th stdio MCP tool `gitbills_init` (Node <-> Python byte-for-byte parity) to bootstrap any public or private repository with `.mcp.json`, `.vscode/mcp.json`, executable `AGENTS.md`, SHA-pinned `.github/workflows/anti-tautology.yml`, and `.github/PULL_REQUEST_TEMPLATE.md` offline with zero dependencies and fail-closed `--private` + `--publish-proof` protection.
 - Narrowed `.github/workflows/release.yml` tag trigger to semantic `vX.Y.Z` tags so floating `v0` major tag updates do not trigger false release runs.

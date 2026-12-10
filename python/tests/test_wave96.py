@@ -104,7 +104,7 @@ class Wave96Tests(unittest.TestCase):
         return os.path.join(self.dir, *parts)
 
     def test_residual_settlement_statement_validation_and_node_parity(self):
-        self.assertEqual(VERSION, '0.17.0')
+        self.assertEqual(VERSION, '0.18.0')
         self.assertIs(residualSettleStatement, residual_settle_statement)
         self.assertIs(createResidualSettlement, create_residual_settlement)
         self.assertIs(verifyResidualSettlement, verify_residual_settlement)
@@ -539,7 +539,7 @@ class Wave96Tests(unittest.TestCase):
             self.assertTrue(json.loads(vr_out)['ok'])
 
             # 6. All 12 MCP tools listed & callable
-            t_list = handle_mcp_message({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'}, env=env)
+            t_list = handle_mcp_message({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'}, env=env, toolset='full')
             self.assertEqual(len(t_list['result']['tools']), 26)
 
             m_disc = handle_mcp_message({

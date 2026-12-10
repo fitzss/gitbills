@@ -10,7 +10,17 @@ import tempfile
 import unittest
 
 from vectors import ROOT
-from gitbills import MCP_TOOLS, VERSION, handle_mcp_message, serve_mcp
+from gitbills import (
+    MCP_CORE_TOOLS,
+    MCP_CORE_TOOL_NAMES,
+    MCP_TOOLS,
+    MCP_TOOLSETS,
+    VERSION,
+    handle_mcp_message,
+    resolve_mcp_tools,
+    serve_mcp,
+)
+from gitbills.cli import main
 from gitbills.text import ascii_json
 from test_cli import FakeOpener, FakeResponse
 
@@ -35,10 +45,16 @@ class Chunks(io.RawIOBase):
         return out
 
 
-def serve(data, env=None, opener=NO_NETWORK, size=None):
+def serve(data, env=None, opener=NO_NETWORK, size=None, toolset=None):
     raw = data.encode('utf-8') if isinstance(data, str) else data
     out = io.BytesIO()
-    code = serve_mcp(Chunks(raw, size) if size else io.BytesIO(raw), out, dict({'PATH': os.environ.get('PATH', '')}, **(env or {})), opener)
+    code = serve_mcp(
+        Chunks(raw, size) if size else io.BytesIO(raw),
+        out,
+        dict({'PATH': os.environ.get('PATH', '')}, **(env or {})),
+        opener,
+        toolset=toolset,
+    )
     return code, out.getvalue().decode('ascii')
 
 
@@ -76,7 +92,7 @@ class McpTests(unittest.TestCase):
                    '{"jsonrpc":"2.0","id":{},"method":"ping"}', rpc(6, 'tools/call', {'name': 'nope'}),
                    rpc(7, 'tools/call', {'name': 'gitbills_policy', 'arguments': [1]}), rpc(8, 'ping', 'x'),
                    rpc(9, 'initialize', {'protocolVersion': '1999-01-01'}), rpc(10, 'initialize', {'protocolVersion': '2024-11-05'})]
-        code, out = serve('\n'.join(session) + '\n' + rpc(11, 'ping'))
+        code, out = serve('\n'.join(session) + '\n' + rpc(11, 'ping'), toolset='full')
         self.assertEqual(code, 0)
         self.assertNotIn('"id":11', out, 'a message is a line: an unterminated tail at the end of the input is none')
         r = lines(out)
@@ -265,12 +281,40 @@ class McpTests(unittest.TestCase):
             shutil.rmtree(d, ignore_errors=True)
 
     def test_python_m_gitbills_mcp_serves_until_the_input_ends(self):
+        self.assertEqual(MCP_TOOLSETS, ('core', 'full'))
+        self.assertEqual(
+            MCP_CORE_TOOL_NAMES,
+            ('gitbills_preflight', 'gitbills_triage', 'gitbills_standing', 'gitbills_list_bounties', 'gitbills_prove'),
+        )
+        self.assertEqual(len(MCP_CORE_TOOLS), 5)
+        self.assertEqual(len(resolve_mcp_tools()), 5)
+        self.assertEqual(len(resolve_mcp_tools('core')), 5)
+        self.assertEqual(len(resolve_mcp_tools('full')), 26)
+
+        default_list = handle_mcp_message({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'}, env={})
+        self.assertEqual([t['name'] for t in default_list['result']['tools']], list(MCP_CORE_TOOL_NAMES))
+        env_full_list = handle_mcp_message({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'}, env={'GITBILLS_MCP_TOOLSET': 'full'})
+        self.assertEqual(len(env_full_list['result']['tools']), 26)
+
         env = dict(os.environ, PYTHONPATH=str(ROOT / 'python'))
         p = subprocess.run([sys.executable, '-B', '-m', 'gitbills', 'mcp'], input=(rpc(1, 'ping') + '\n' + rpc(2, 'tools/list') + '\n').encode(),
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, timeout=60, check=False)
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertEqual([x['id'] for x in lines(p.stdout.decode('ascii'))], [1, 2])
+        parsed = lines(p.stdout.decode('ascii'))
+        self.assertEqual([x['id'] for x in parsed], [1, 2])
+        self.assertEqual([t['name'] for t in parsed[1]['result']['tools']], list(MCP_CORE_TOOL_NAMES))
         self.assertEqual(p.stderr, b'')
+
+        p_full = subprocess.run([sys.executable, '-B', '-m', 'gitbills', 'mcp', '--toolset', 'full'],
+                                input=(rpc(1, 'tools/list') + '\n').encode(),
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, timeout=60, check=False)
+        self.assertEqual(p_full.returncode, 0, p_full.stderr)
+        self.assertEqual(len(lines(p_full.stdout.decode('ascii'))[0]['result']['tools']), 26)
+
+        errs = []
+        rc_bad = main(['mcp', '--toolset', 'bogus'], out=lambda s: None, err=errs.append, env={})
+        self.assertEqual(rc_bad, 2)
+        self.assertIn('--toolset must be core or full', '\n'.join(errs))
 
 
 if __name__ == '__main__':

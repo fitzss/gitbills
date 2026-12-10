@@ -1,6 +1,6 @@
-// One-command agent-ready & anti-tautology repository bootstrapper (Wave 118, gitbills-init/1).
-// Writes .mcp.json, .vscode/mcp.json, AGENTS.md, .github/workflows/anti-tautology.yml, and
-// .github/PULL_REQUEST_TEMPLATE.md offline with zero dependencies and strict symlink guards.
+// One-command anti-tautology & agent-ready repository bootstrapper (gitbills-init/1).
+// Writes .github/workflows/anti-tautology.yml by default, plus optional .mcp.json, .vscode/mcp.json,
+// AGENTS.md, and .github/PULL_REQUEST_TEMPLATE.md offline with zero dependencies and strict symlink guards.
 import fs from 'node:fs';
 import path from 'node:path';
 import {GitBillsError, fail} from './text.js';
@@ -9,8 +9,8 @@ import {VERSION} from './version.js';
 export const INIT_PROTOCOL = 'gitbills-init/1';
 export const INIT_MCP_URL = 'https://gitbills.com/mcp';
 export const INIT_CHECKOUT_ACTION_REF = 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1';
-export const INIT_DEFAULT_ACTION_SHA = '924c7fd30e0008fdd6127ce9ed9b35cdc1a4340a';
-export const INIT_DEFAULT_ACTION_LABEL = 'v0.16.0';
+export const INIT_DEFAULT_ACTION_SHA = '98372767e7d187420b70f8f8aafcf1b9fb5c53bb';
+export const INIT_DEFAULT_ACTION_LABEL = 'v0.17.0';
 
 const REPO_RE = /^([A-Za-z0-9_.-]{1,39})\/([A-Za-z0-9_.-]{1,100})$/;
 const SHA40_RE = /^[0-9a-f]{40}$/;
@@ -48,7 +48,16 @@ export function detectRepoSlugFromGitConfig(cwd) {
   }
 }
 
-export function buildInitFiles({repo = 'OWNER/REPO', privateRepo = false, publishProof = false, actionSha = INIT_DEFAULT_ACTION_SHA} = {}) {
+export function buildInitFiles({
+  repo = 'OWNER/REPO',
+  privateRepo = false,
+  publishProof = false,
+  actionSha = INIT_DEFAULT_ACTION_SHA,
+  all = false,
+  mcp = false,
+  agentsMd = false,
+  prTemplate = false,
+} = {}) {
   const isPrivate = Boolean(privateRepo);
   const doPublish = Boolean(publishProof);
   if (isPrivate && doPublish) {
@@ -62,16 +71,14 @@ export function buildInitFiles({repo = 'OWNER/REPO', privateRepo = false, publis
   const mcpJson = `${JSON.stringify({mcpServers: {gitbills: {type: 'http', url: INIT_MCP_URL}}}, null, 2)}\n`;
   const vscodeMcpJson = `${JSON.stringify({servers: {gitbills: {type: 'http', url: INIT_MCP_URL}}}, null, 2)}\n`;
 
-  const agentsMd = [
+  const agentsMdContent = [
     '# AGENTS.md',
     '',
     `Notes for autonomous coding agents and developers working on \`${slug}\`.`,
     '',
-    '## Zero-Install Remote MCP & Execution Proofs',
-    `This repository ships \`.mcp.json\` and \`.vscode/mcp.json\` wired to \`${INIT_MCP_URL}\` ($0, zero API key):`,
-    `- Pre-PR security check & execution proof: call \`gitbills_pr_xray\` via MCP or run \`${pinCmd} prove --sandbox auto -- <test-command>\` before opening a pull request.`,
-    '- Discover open verified work across repos: call `gitbills_list_bounties` or browse `https://gitbills.com/work`.',
-    '- Build your cross-repo Credibility Passport: every merged public PR with a verified FAIL -> PASS proof updates `https://gitbills.com/<your-github-login>` (README badge: `https://gitbills.com/badge/contributor/<your-github-login>.svg`).',
+    '## Execution Proofs & 14-Rule Security X-Ray',
+    `- Pre-PR security check: run \`${pinCmd} preflight --markdown\` (offline 14-rule Security X-Ray, anti-slop, and policy gate) before opening a pull request.`,
+    `- Two-phase FAIL -> PASS proof: run \`${pinCmd} prove --sandbox auto -- <test-command>\` so new or updated tests fail on \`base\` without the fix and pass on \`HEAD\` (or audit a public PR via MCP \`gitbills_pr_xray\` at \`${INIT_MCP_URL}\`).`,
     '',
     '## Pull requests from agents',
     '- Agents: allowed_with_preflight',
@@ -121,17 +128,24 @@ export function buildInitFiles({repo = 'OWNER/REPO', privateRepo = false, publis
     '- [ ] New or updated test fails on `base` without the fix and passes on `HEAD`',
     `- [ ] Ran \`${pinCmd} prove --sandbox auto -- <test-command>\` or MCP \`gitbills_pr_xray\` (\`${INIT_MCP_URL}\`)`,
     '',
-    '<!-- Paste gitbills preflight / prove receipt below (optional: add `GitBills-Clearing-Tx: <tx_id>` for instant $0 self-vouch) -->',
+    '<!-- Paste gitbills preflight / prove receipt below -->',
     '',
   ].join('\n');
 
-  return [
-    {path: '.github/PULL_REQUEST_TEMPLATE.md', content: prTemplateMd},
-    {path: '.github/workflows/anti-tautology.yml', content: workflowYml},
-    {path: '.mcp.json', content: mcpJson},
-    {path: '.vscode/mcp.json', content: vscodeMcpJson},
-    {path: 'AGENTS.md', content: agentsMd},
-  ];
+  const includeAll = Boolean(all);
+  const includeMcp = includeAll || Boolean(mcp);
+  const includeAgentsMd = includeAll || Boolean(agentsMd);
+  const includePrTemplate = includeAll || Boolean(prTemplate);
+
+  const out = [];
+  if (includePrTemplate) out.push({path: '.github/PULL_REQUEST_TEMPLATE.md', content: prTemplateMd});
+  out.push({path: '.github/workflows/anti-tautology.yml', content: workflowYml});
+  if (includeMcp) {
+    out.push({path: '.mcp.json', content: mcpJson});
+    out.push({path: '.vscode/mcp.json', content: vscodeMcpJson});
+  }
+  if (includeAgentsMd) out.push({path: 'AGENTS.md', content: agentsMdContent});
+  return out;
 }
 
 function assertSafeTargetPath(rootDir, relPath) {
@@ -162,6 +176,10 @@ export function initRepository({
   write = false,
   force = false,
   actionSha = null,
+  all = false,
+  mcp = false,
+  agentsMd = false,
+  prTemplate = false,
 } = {}) {
   const rootDir = path.resolve(cwd);
   try {
@@ -174,7 +192,16 @@ export function initRepository({
 
   const resolvedRepo = cleanInitRepoSlug(repo) || detectRepoSlugFromGitConfig(rootDir) || 'OWNER/REPO';
   const sha = cleanInitActionSha(actionSha);
-  const specs = buildInitFiles({repo: resolvedRepo, privateRepo, publishProof, actionSha: sha});
+  const specs = buildInitFiles({
+    repo: resolvedRepo,
+    privateRepo,
+    publishProof,
+    actionSha: sha,
+    all,
+    mcp,
+    agentsMd,
+    prTemplate,
+  });
   const results = [];
 
   for (const spec of specs) {

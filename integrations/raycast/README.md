@@ -7,7 +7,7 @@ repository triage queues, and contributor standing on `gitbills.com`.
 
 1. Open **Raycast Settings -> Extensions -> Script Commands**.
 2. Click **Add Directories** and select `integrations/raycast/` from your local
-   clone of `fitzss/gitbills` (release `v0.17.0`).
+   clone of `fitzss/gitbills` (release `v0.18.0`).
 3. Ensure `python3` is available on your `PATH`.
 
 ## Commands

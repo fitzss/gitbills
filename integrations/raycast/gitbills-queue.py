@@ -109,7 +109,7 @@ def post_triage(repo, limit=DEFAULT_LIMIT):
         headers={
             "Accept": "application/json",
             "Content-Type": "application/json",
-            "User-Agent": "gitbills-raycast/0.17.0",
+            "User-Agent": "gitbills-raycast/0.18.0",
         },
         method="POST",
     )

@@ -110,7 +110,7 @@ const CODE_ONLY_DIFF = [
 ].join('\n');
 
 test('gitbills v0.11.0: gbrv_/gbrr_ 12-line statements, canonical findings_sha256, anti-self-review, and Node <-> Python parity', () => {
-  assert.equal(VERSION, '0.17.0');
+  assert.equal(VERSION, '0.18.0');
   assert.equal(MCP_TOOLS.length, 26);
   assert.equal(DEFAULT_REVIEW_REWARD_UNITS, 40_000);
   assert.deepEqual([...REVIEW_VERDICTS], ['approve', 'changes_requested', 'block']);
@@ -648,7 +648,7 @@ test('gitbills v0.11.0 E2E: CLI review request/submit/list/verify, HTTP 409 self
     assert.equal(fulJson.review_requests[0].fulfilled_by_handle, 'bob-reviewer');
 
     // 8. 20-Tool MCP: tools/list + gitbills_review_request + gitbills_submit_review
-    const tList = await handleMcpMessage({jsonrpc: '2.0', id: 1, method: 'tools/list'});
+    const tList = await handleMcpMessage({jsonrpc: '2.0', id: 1, method: 'tools/list'}, {toolset: 'full'});
     assert.equal(tList.result.tools.length, 26);
     assert.deepEqual(tList.result.tools.slice(-6).map(t => t.name), ['gitbills_review_request', 'gitbills_submit_review', 'gitbills_self_vouch', 'gitbills_post_bounty', 'gitbills_submit_work_proof', 'gitbills_init']);
 

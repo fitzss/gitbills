@@ -7,7 +7,8 @@ import path from 'node:path';
 import {Readable} from 'node:stream';
 import {execFileSync, spawn} from 'node:child_process';
 import {ROOT} from './helpers.js';
-import {serveMcp, handleMcpMessage, MCP_TOOLS, MCP_VERSIONS, asciiJson, VERSION, signEndorsementHop, endorseHopDigest,
+import {serveMcp, handleMcpMessage, MCP_TOOLS, MCP_CORE_TOOLS, MCP_CORE_TOOL_NAMES, MCP_TOOLSETS, resolveMcpTools,
+  MCP_VERSIONS, asciiJson, VERSION, main, signEndorsementHop, endorseHopDigest,
   signBillPost, signBillClaim, signScoutBillPost, signAttestation, formatAttestationTrailer,
   solveMultilateralClearing} from '../src/index.js';
 
@@ -19,10 +20,10 @@ const hasGit = (() => { try { execFileSync('git', ['--version'], {stdio: 'ignore
 const noNetwork = async () => { throw new Error('no network in tests'); };
 
 /** Serve `chunks` (strings or buffers, fed one by one) and return {code, out} with the raw output. */
-async function serve(chunks, {env = {}, fetchImpl = noNetwork} = {}) {
+async function serve(chunks, {env = {}, fetchImpl = noNetwork, toolset = null} = {}) {
   const out = [];
   const code = await serveMcp({input: Readable.from(chunks.map(c => Buffer.from(c))), output: {write: s => out.push(s)},
-    env: {PATH: process.env.PATH ?? '', ...env}, fetchImpl});
+    env: {PATH: process.env.PATH ?? '', ...env}, fetchImpl, toolset});
   return {code, out: out.join('')};
 }
 const lines = out => out.split('\n').filter(Boolean).map(l => JSON.parse(l));
@@ -49,7 +50,7 @@ test('newline JSON-RPC: initialize, notifications, ping, tools/list and protocol
     JSON.stringify({jsonrpc: '2.0', id: 4, result: {}}), JSON.stringify({id: 5, method: 'ping'}), '7', JSON.stringify({jsonrpc: '2.0', id: {}, method: 'ping'}),
     rpc(6, 'tools/call', {name: 'nope'}), rpc(7, 'tools/call', {name: 'gitbills_policy', arguments: [1]}), rpc(8, 'ping', 'x'),
     rpc(9, 'initialize', {protocolVersion: '1999-01-01'}), rpc(10, 'initialize', {protocolVersion: '2024-11-05'}),
-  ].join('\n') + `\n${rpc(11, 'ping')}`]);
+  ].join('\n') + `\n${rpc(11, 'ping')}`], {toolset: 'full'});
   assert.equal(code, 0);
   assert.ok(!out.includes('"id":11'), 'a message is a line: an unterminated tail at the end of the input is none');
   assert.ok(out.endsWith('\n') && !out.includes('\r'));
@@ -224,11 +225,57 @@ test('gitbills_preflight with cwd checks a git checkout offline, against its bas
   assert.deepEqual([missing.isError, missing.structuredContent.error], [true, 'invalid_field']);
 });
 
-test('bin/gitbills.js mcp serves standard input until it ends', async () => {
+test('bin/gitbills.js mcp serves standard input until it ends, defaulting to 5 core tools and supporting --toolset full', async () => {
+  assert.deepEqual(MCP_TOOLSETS, ['core', 'full']);
+  assert.deepEqual(MCP_CORE_TOOL_NAMES, [
+    'gitbills_preflight',
+    'gitbills_triage',
+    'gitbills_standing',
+    'gitbills_list_bounties',
+    'gitbills_prove',
+  ]);
+  assert.equal(MCP_CORE_TOOLS.length, 5);
+  assert.equal(resolveMcpTools().length, 5);
+  assert.equal(resolveMcpTools('core').length, 5);
+  assert.equal(resolveMcpTools('full').length, 26);
+
+  const defaultList = await handleMcpMessage({jsonrpc: '2.0', id: 1, method: 'tools/list'}, {env: {}});
+  assert.deepEqual(defaultList.result.tools.map(t => t.name), [...MCP_CORE_TOOL_NAMES]);
+
+  const envFullList = await handleMcpMessage({jsonrpc: '2.0', id: 1, method: 'tools/list'}, {env: {GITBILLS_MCP_TOOLSET: 'full'}});
+  assert.equal(envFullList.result.tools.length, 26);
+
   const r = await runServer(process.execPath, [path.join(ROOT, 'bin/gitbills.js'), 'mcp'], `${rpc(1, 'ping')}\n${rpc(2, 'tools/list')}\n`, process.env);
   assert.equal(r.code, 0, r.err);
-  assert.deepEqual(lines(r.out).map(x => x.id), [1, 2]);
+  const parsedCore = lines(r.out);
+  assert.deepEqual(parsedCore.map(x => x.id), [1, 2]);
+  assert.deepEqual(parsedCore[1].result.tools.map(t => t.name), [...MCP_CORE_TOOL_NAMES]);
   assert.equal(r.err, '');
+
+  const rFull = await runServer(process.execPath, [path.join(ROOT, 'bin/gitbills.js'), 'mcp', '--toolset', 'full'], `${rpc(1, 'tools/list')}\n`, process.env);
+  assert.equal(rFull.code, 0, rFull.err);
+  assert.equal(lines(rFull.out)[0].result.tools.length, 26);
+
+  const badErr = [];
+  const badCode = await main(['mcp', '--toolset', 'bogus'], {out: () => {}, err: s => badErr.push(s), env: {}});
+  assert.equal(badCode, 2);
+  assert.match(badErr.join('\n'), /--toolset must be core or full/);
+
+  if (pythonCmd()) {
+    const pyArgs = ['-B', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); from gitbills.cli import main; raise SystemExit(main(sys.argv[2:]))',
+      path.join(ROOT, 'python')];
+    const pyCore = await runServer(pythonCmd(), [...pyArgs, 'mcp'], `${rpc(1, 'tools/list')}\n`, process.env);
+    assert.equal(pyCore.code, 0, pyCore.err);
+    assert.deepEqual(lines(pyCore.out)[0].result.tools, parsedCore[1].result.tools);
+
+    const pyFull = await runServer(pythonCmd(), [...pyArgs, 'mcp', '--toolset', 'full'], `${rpc(1, 'tools/list')}\n`, process.env);
+    assert.equal(pyFull.code, 0, pyFull.err);
+    assert.equal(pyFull.out, rFull.out);
+
+    const pyBad = await runServer(pythonCmd(), [...pyArgs, 'mcp', '--toolset', 'bogus'], '', process.env);
+    assert.equal(pyBad.code, 2);
+    assert.equal(pyBad.err.trim(), badErr.join('\n').trim());
+  }
 });
 
 function runServer(cmd, args, input, env) {

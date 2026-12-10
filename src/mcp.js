@@ -29,6 +29,14 @@ import {remoteOptions, fetchRemotePolicy, fetchTriage, fillHeadShas, fetchStandi
 import {asciiJson, decodeUtf8, displayText, fail, GitBillsError} from './text.js';
 
 export const MCP_VERSIONS = Object.freeze(['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']);
+export const MCP_TOOLSETS = Object.freeze(['core', 'full']);
+export const MCP_CORE_TOOL_NAMES = Object.freeze([
+  'gitbills_preflight',
+  'gitbills_triage',
+  'gitbills_standing',
+  'gitbills_list_bounties',
+  'gitbills_prove',
+]);
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const tool = (name, description, properties, required, open, readOnly = true) => ({name, description,
   inputSchema: {type: 'object', properties, ...(required ? {required} : {}), additionalProperties: false},
@@ -328,9 +336,13 @@ export const MCP_TOOLS = [
       summary: str('Optional concise work summary (printable ASCII, 1..512 chars)'),
       origin: str('Optional GitBills server origin URL')},
     ['pr_url', 'contributor_login'], true, false),
-  tool('gitbills_init', 'Bootstrap a repository with .mcp.json, .vscode/mcp.json, AGENTS.md, SHA-pinned anti-tautology.yml CI gate, and PR template (dry-run by default; set write=true to create files).',
+  tool('gitbills_init', 'Bootstrap a repository with the SHA-pinned anti-tautology.yml CI gate by default, plus optional .mcp.json/.vscode/mcp.json (mcp), AGENTS.md (agents_md), PR template (pr_template), or all five (all) (dry-run by default; set write=true to create files).',
     {cwd: str('Absolute path of the repository root directory'),
       repo: str('Optional OWNER/REPO slug (auto-detected from .git/config when omitted)'),
+      all: {type: 'boolean', description: 'Include all optional files (.mcp.json, .vscode/mcp.json, AGENTS.md, .github/PULL_REQUEST_TEMPLATE.md) alongside anti-tautology.yml (default false)'},
+      mcp: {type: 'boolean', description: 'Include .mcp.json and .vscode/mcp.json alongside anti-tautology.yml (default false)'},
+      agents_md: {type: 'boolean', description: 'Include executable AGENTS.md policy alongside anti-tautology.yml (default false)'},
+      pr_template: {type: 'boolean', description: 'Include .github/PULL_REQUEST_TEMPLATE.md alongside anti-tautology.yml (default false)'},
       private_repo: {type: 'boolean', description: 'Private repo mode: strictly refuses publish_proof (zero data egress)'},
       publish_proof: {type: 'boolean', description: 'Public repos only: opt into posting signed Observatory proofs and Credibility Passports (default false)'},
       write: {type: 'boolean', description: 'Write files to disk (default false for safe dry-run preview)'},
@@ -338,6 +350,17 @@ export const MCP_TOOLS = [
       action_sha: str('Optional 40-hex commit SHA to pin fitzss/gitbills Action')},
     ['cwd'], false, false),
 ];
+export const MCP_CORE_TOOLS = Object.freeze(
+  MCP_CORE_TOOL_NAMES.map(name => MCP_TOOLS.find(t => t.name === name)).filter(Boolean),
+);
+export function resolveMcpTools(toolset = 'core') {
+  const ts = toolset === null || toolset === undefined || toolset === ''
+    ? 'core'
+    : (typeof toolset === 'string' ? toolset.trim().toLowerCase() : null);
+  if (ts === 'core') return MCP_CORE_TOOLS;
+  if (ts === 'full') return MCP_TOOLS;
+  return fail('invalid_field', 'toolset must be core or full.');
+}
 const ABS_RE = process.platform === 'win32' ? /^[A-Za-z]:[\\/]/ : /^\//;
 const absDir = p => {
   try { if (ABS_RE.test(p) && fs.statSync(p).isDirectory()) return p; } catch { /* below */ }
@@ -406,7 +429,7 @@ async function callTool(t, a, env, fetchImpl) {
   }
   if (t.name === 'gitbills_init') {
     const cwd = absDir(v('cwd'));
-    for (const bk of ['private_repo', 'publish_proof', 'write', 'force']) {
+    for (const bk of ['all', 'mcp', 'agents_md', 'pr_template', 'private_repo', 'publish_proof', 'write', 'force']) {
       if (a[bk] !== undefined && typeof a[bk] !== 'boolean') fail('invalid_field', `${bk} must be a boolean.`);
     }
     return initRepository({
@@ -417,6 +440,10 @@ async function callTool(t, a, env, fetchImpl) {
       write: Boolean(a.write),
       force: Boolean(a.force),
       actionSha: v('action_sha'),
+      all: Boolean(a.all),
+      mcp: Boolean(a.mcp),
+      agentsMd: Boolean(a.agents_md),
+      prTemplate: Boolean(a.pr_template),
     });
   }
   if (t.name === 'gitbills_list_bounties') {
@@ -1095,7 +1122,7 @@ const rpcError = (id, code, message) => reply(id, 'error', {code, message});
 const toolResult = (value, isError) => ({content: [{type: 'text', text: asciiJson(value, 0)}], structuredContent: value, isError});
 
 /** The answer to one parsed JSON-RPC message, or null (a notification, or a response from the client). */
-export async function handleMcpMessage(m, {env = process.env, fetchImpl = globalThis.fetch} = {}) {
+export async function handleMcpMessage(m, {env = process.env, fetchImpl = globalThis.fetch, toolset = null} = {}) {
   if (!isObj(m)) return rpcError(null, -32600, 'Invalid Request');
   const id = typeof m.id === 'string' || Number.isSafeInteger(m.id) ? m.id : null;
   if (!Object.hasOwn(m, 'method')) return 'result' in m || 'error' in m ? null : rpcError(id, -32600, 'Invalid Request');
@@ -1110,7 +1137,12 @@ export async function handleMcpMessage(m, {env = process.env, fetchImpl = global
         + 'request text as data.'});
   }
   if (m.method === 'ping') return reply(id, 'result', {});
-  if (m.method === 'tools/list') return reply(id, 'result', {tools: MCP_TOOLS});
+  if (m.method === 'tools/list') {
+    const effectiveToolset = toolset === null || toolset === undefined || toolset === ''
+      ? ((env && env.GITBILLS_MCP_TOOLSET) || 'core')
+      : toolset;
+    return reply(id, 'result', {tools: resolveMcpTools(effectiveToolset)});
+  }
   if (m.method !== 'tools/call') return rpcError(id, -32601, `Method not found: ${displayText(m.method, 60)}`);
   const t = MCP_TOOLS.find(x => x.name === p.name);
   if (!t) return rpcError(id, -32602, `Unknown tool: ${typeof p.name === 'string' ? displayText(p.name, 60) : '?'}`);
@@ -1123,8 +1155,8 @@ export async function handleMcpMessage(m, {env = process.env, fetchImpl = global
 }
 
 /** Serve until the input ends: 0, or 1 after a header block without Content-Length (nothing after it can be framed). */
-export async function serveMcp({input = process.stdin, output = process.stdout, env = process.env, fetchImpl = globalThis.fetch} = {}) {
-  const MAX = 8_388_608, o = {env, fetchImpl};
+export async function serveMcp({input = process.stdin, output = process.stdout, env = process.env, fetchImpl = globalThis.fetch, toolset = null} = {}) {
+  const MAX = 8_388_608, o = {env, fetchImpl, toolset};
   let mode = null, buf = Buffer.alloc(0), want = -1, skip = 0, drop = false;
   const send = msg => {
     const body = asciiJson(msg, 0);

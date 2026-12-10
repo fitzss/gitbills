@@ -1,6 +1,6 @@
-"""One-command agent-ready & anti-tautology repository bootstrapper (Wave 118, gitbills-init/1).
-Writes .mcp.json, .vscode/mcp.json, AGENTS.md, .github/workflows/anti-tautology.yml, and
-.github/PULL_REQUEST_TEMPLATE.md offline with zero dependencies and strict symlink guards."""
+"""One-command anti-tautology & agent-ready repository bootstrapper (gitbills-init/1).
+Writes .github/workflows/anti-tautology.yml by default, plus optional .mcp.json, .vscode/mcp.json,
+AGENTS.md, and .github/PULL_REQUEST_TEMPLATE.md offline with zero dependencies and strict symlink guards."""
 import json
 import os
 import re
@@ -9,11 +9,13 @@ import stat
 from .text import GitBillsError, fail
 from .version import VERSION
 
+_builtin_all = all
+
 INIT_PROTOCOL = 'gitbills-init/1'
 INIT_MCP_URL = 'https://gitbills.com/mcp'
 INIT_CHECKOUT_ACTION_REF = 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-INIT_DEFAULT_ACTION_SHA = '924c7fd30e0008fdd6127ce9ed9b35cdc1a4340a'
-INIT_DEFAULT_ACTION_LABEL = 'v0.16.0'
+INIT_DEFAULT_ACTION_SHA = '98372767e7d187420b70f8f8aafcf1b9fb5c53bb'
+INIT_DEFAULT_ACTION_LABEL = 'v0.17.0'
 
 _REPO_RE = re.compile(r'^([A-Za-z0-9_.-]{1,39})/([A-Za-z0-9_.-]{1,100})$')
 _SHA40_RE = re.compile(r'^[0-9a-f]{40}$')
@@ -61,7 +63,16 @@ def detect_repo_slug_from_git_config(cwd):
         return None
 
 
-def build_init_files(repo='OWNER/REPO', private_repo=False, publish_proof=False, action_sha=INIT_DEFAULT_ACTION_SHA):
+def build_init_files(
+    repo='OWNER/REPO',
+    private_repo=False,
+    publish_proof=False,
+    action_sha=INIT_DEFAULT_ACTION_SHA,
+    all=False,
+    mcp=False,
+    agents_md=False,
+    pr_template=False,
+):
     is_private = bool(private_repo)
     do_publish = bool(publish_proof)
     if is_private and do_publish:
@@ -77,16 +88,14 @@ def build_init_files(repo='OWNER/REPO', private_repo=False, publish_proof=False,
     mcp_json = json.dumps({'mcpServers': {'gitbills': {'type': 'http', 'url': INIT_MCP_URL}}}, indent=2) + '\n'
     vscode_mcp_json = json.dumps({'servers': {'gitbills': {'type': 'http', 'url': INIT_MCP_URL}}}, indent=2) + '\n'
 
-    agents_md = '\n'.join([
+    agents_md_content = '\n'.join([
         '# AGENTS.md',
         '',
         'Notes for autonomous coding agents and developers working on `%s`.' % slug,
         '',
-        '## Zero-Install Remote MCP & Execution Proofs',
-        'This repository ships `.mcp.json` and `.vscode/mcp.json` wired to `%s` ($0, zero API key):' % INIT_MCP_URL,
-        '- Pre-PR security check & execution proof: call `gitbills_pr_xray` via MCP or run `%s prove --sandbox auto -- <test-command>` before opening a pull request.' % pin_cmd,
-        '- Discover open verified work across repos: call `gitbills_list_bounties` or browse `https://gitbills.com/work`.',
-        '- Build your cross-repo Credibility Passport: every merged public PR with a verified FAIL -> PASS proof updates `https://gitbills.com/<your-github-login>` (README badge: `https://gitbills.com/badge/contributor/<your-github-login>.svg`).',
+        '## Execution Proofs & 14-Rule Security X-Ray',
+        '- Pre-PR security check: run `%s preflight --markdown` (offline 14-rule Security X-Ray, anti-slop, and policy gate) before opening a pull request.' % pin_cmd,
+        '- Two-phase FAIL -> PASS proof: run `%s prove --sandbox auto -- <test-command>` so new or updated tests fail on `base` without the fix and pass on `HEAD` (or audit a public PR via MCP `gitbills_pr_xray` at `%s`).' % (pin_cmd, INIT_MCP_URL),
         '',
         '## Pull requests from agents',
         '- Agents: allowed_with_preflight',
@@ -136,17 +145,25 @@ def build_init_files(repo='OWNER/REPO', private_repo=False, publish_proof=False,
         '- [ ] New or updated test fails on `base` without the fix and passes on `HEAD`',
         '- [ ] Ran `%s prove --sandbox auto -- <test-command>` or MCP `gitbills_pr_xray` (`%s`)' % (pin_cmd, INIT_MCP_URL),
         '',
-        '<!-- Paste gitbills preflight / prove receipt below (optional: add `GitBills-Clearing-Tx: <tx_id>` for instant $0 self-vouch) -->',
+        '<!-- Paste gitbills preflight / prove receipt below -->',
         '',
     ])
 
-    return [
-        {'path': '.github/PULL_REQUEST_TEMPLATE.md', 'content': pr_template_md},
-        {'path': '.github/workflows/anti-tautology.yml', 'content': workflow_yml},
-        {'path': '.mcp.json', 'content': mcp_json},
-        {'path': '.vscode/mcp.json', 'content': vscode_mcp_json},
-        {'path': 'AGENTS.md', 'content': agents_md},
-    ]
+    include_all = bool(all)
+    include_mcp = include_all or bool(mcp)
+    include_agents_md = include_all or bool(agents_md)
+    include_pr_template = include_all or bool(pr_template)
+
+    out = []
+    if include_pr_template:
+        out.append({'path': '.github/PULL_REQUEST_TEMPLATE.md', 'content': pr_template_md})
+    out.append({'path': '.github/workflows/anti-tautology.yml', 'content': workflow_yml})
+    if include_mcp:
+        out.append({'path': '.mcp.json', 'content': mcp_json})
+        out.append({'path': '.vscode/mcp.json', 'content': vscode_mcp_json})
+    if include_agents_md:
+        out.append({'path': 'AGENTS.md', 'content': agents_md_content})
+    return out
 
 
 def _assert_safe_target_path(root_dir, rel_path):
@@ -177,6 +194,10 @@ def init_repository(
     write=False,
     force=False,
     action_sha=None,
+    all=False,
+    mcp=False,
+    agents_md=False,
+    pr_template=False,
 ):
     root_dir = os.path.abspath(cwd if cwd is not None else os.getcwd())
     try:
@@ -190,7 +211,16 @@ def init_repository(
 
     resolved_repo = clean_init_repo_slug(repo) or detect_repo_slug_from_git_config(root_dir) or 'OWNER/REPO'
     sha = clean_init_action_sha(action_sha)
-    specs = build_init_files(repo=resolved_repo, private_repo=private_repo, publish_proof=publish_proof, action_sha=sha)
+    specs = build_init_files(
+        repo=resolved_repo,
+        private_repo=private_repo,
+        publish_proof=publish_proof,
+        action_sha=sha,
+        all=all,
+        mcp=mcp,
+        agents_md=agents_md,
+        pr_template=pr_template,
+    )
     results = []
 
     for spec in specs:

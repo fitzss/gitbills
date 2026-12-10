@@ -112,7 +112,7 @@ const CLEAN_DIFF = [
 ].join('\n');
 
 test('gitbills v0.10.3: gitbills-house/1 12-line Schnorr statement, validation, and Node <-> Python parity', () => {
-  assert.equal(VERSION, '0.17.0');
+  assert.equal(VERSION, '0.18.0');
   assert.equal(MCP_TOOLS.length, 26);
   assert.match(createHouseId(), /^gbh_[0-9a-f]{16}$/);
   assert.deepEqual([...HOUSE_ECOSYSTEMS], ['python', 'javascript', 'typescript', 'rust', 'go', 'other']);
@@ -658,7 +658,7 @@ test('gitbills v0.10.3: Observatory agent attribution (18-line statement unchang
 
         // 2d. 18-tool MCP: gitbills_house & gitbills_agent_index
         const mcpEnv = {...process.env, GITBILLS_ORIGIN: origin};
-        const mcpTools = await handleMcpMessage({jsonrpc: '2.0', id: 1, method: 'tools/list'}, {env: mcpEnv});
+        const mcpTools = await handleMcpMessage({jsonrpc: '2.0', id: 1, method: 'tools/list'}, {env: mcpEnv, toolset: 'full'});
         assert.equal(mcpTools.result.tools.length, 26);
         const mcpHouseList = await handleMcpMessage({
           jsonrpc: '2.0', id: 2, method: 'tools/call',

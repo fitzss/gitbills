@@ -380,5 +380,37 @@ export function formatReviewRequestListTerminal(view: Record<string, unknown>): 
 export function formatPeerReviewSubmitTerminal(result: Record<string, unknown>): string;
 export function formatPeerReviewListTerminal(view: Record<string, unknown>): string;
 export function formatReviewVerifyTerminal(res: Record<string, unknown>): string;
+export const INIT_PROTOCOL: 'gitbills-init/1';
+export const INIT_MCP_URL: 'https://gitbills.com/mcp';
+export const INIT_CHECKOUT_ACTION_REF: string;
+export const INIT_DEFAULT_ACTION_SHA: string;
+export const INIT_DEFAULT_ACTION_LABEL: string;
+export interface InitFileSpec {path: string; content: string}
+export interface InitFileResult {path: string;
+  status: 'would_create' | 'would_overwrite' | 'exists_skipped' | 'created' | 'overwritten'; bytes: number}
+export interface InitReport {protocol: 'gitbills-init/1'; version: string; repo: string; private_repo: boolean;
+  publish_proof: boolean; write: boolean; action_sha: string; mcp_url: string; readme_badge_markdown: string;
+  files: InitFileResult[]}
+export function cleanInitRepoSlug(raw: unknown): string | null;
+export function cleanInitActionSha(raw: unknown): string;
+export function detectRepoSlugFromGitConfig(cwd: string): string | null;
+export function buildInitFiles(options?: {repo?: string; privateRepo?: boolean; publishProof?: boolean;
+  actionSha?: string; all?: boolean; mcp?: boolean; agentsMd?: boolean; prTemplate?: boolean}): InitFileSpec[];
+export function initRepository(options?: {cwd?: string; repo?: string | null; privateRepo?: boolean;
+  publishProof?: boolean; write?: boolean; force?: boolean; actionSha?: string | null; all?: boolean; mcp?: boolean;
+  agentsMd?: boolean; prTemplate?: boolean}): InitReport;
+export function formatInitTerminal(result: InitReport): string;
+export function formatInitMarkdown(result: InitReport): string;
+export type McpToolset = 'core' | 'full';
+export const MCP_VERSIONS: readonly string[];
+export const MCP_TOOLSETS: readonly ['core', 'full'];
+export const MCP_CORE_TOOL_NAMES: readonly ['gitbills_preflight', 'gitbills_triage', 'gitbills_standing',
+  'gitbills_list_bounties', 'gitbills_prove'];
+export const MCP_TOOLS: Record<string, unknown>[];
+export const MCP_CORE_TOOLS: readonly Record<string, unknown>[];
+export function resolveMcpTools(toolset?: McpToolset | string | null): readonly Record<string, unknown>[];
+export function handleMcpMessage(message: unknown, options?: {env?: Record<string, string | undefined>;
+  fetchImpl?: typeof fetch; toolset?: McpToolset | null}): Promise<Record<string, unknown> | null>;
 export function main(argv: string[], io?: Record<string, unknown>): Promise<number>;
-export function serveMcp(options?: {input?: AsyncIterable<Uint8Array>; output?: {write(s: string): unknown}}): Promise<number>;
+export function serveMcp(options?: {input?: AsyncIterable<Uint8Array>; output?: {write(s: string): unknown};
+  env?: Record<string, string | undefined>; fetchImpl?: typeof fetch; toolset?: McpToolset | null}): Promise<number>;

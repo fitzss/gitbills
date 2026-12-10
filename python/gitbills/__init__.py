@@ -2,7 +2,8 @@
 standing for GitHub pull requests. Standard library only; the same answers as the Node package, byte for byte."""
 from .diff import MAX_DIFF_BYTES, is_unsafe_path, parse_diff
 from .local import collect_git_diff, detect_github_repo, find_executable, preflight_checkout, safe_read_file
-from .mcp import MCP_TOOLS, handle_mcp_message, serve_mcp
+from .mcp import (MCP_CORE_TOOLS, MCP_CORE_TOOL_NAMES, MCP_TOOLS, MCP_TOOLSETS, MCP_VERSIONS, handle_mcp_message,
+                  resolveMcpTools, resolve_mcp_tools, serve_mcp)
 from .policy import (POLICY_BLOCK, POLICY_HEADING, POLICY_PROTOCOL, append_policy_block, evaluate_policy,
                      format_policy_terminal, has_linked_issue, matches_protected, parse_policy)
 
@@ -374,7 +375,9 @@ __all__ = [
     'format_worker_feed_terminal', 'formatWorkerFeedTerminal',
     'format_worker_run_terminal', 'formatWorkerRunTerminal',
     'format_node_run_terminal', 'formatNodeRunTerminal',
-    'MCP_TOOLS', 'handle_mcp_message', 'serve_mcp', 'POLICY_BLOCK', 'POLICY_HEADING', 'POLICY_PROTOCOL', 'append_policy_block',
+    'MCP_CORE_TOOLS', 'MCP_CORE_TOOL_NAMES', 'MCP_TOOLS', 'MCP_TOOLSETS', 'MCP_VERSIONS', 'handle_mcp_message',
+    'resolveMcpTools', 'resolve_mcp_tools', 'serve_mcp',
+    'POLICY_BLOCK', 'POLICY_HEADING', 'POLICY_PROTOCOL', 'append_policy_block',
     'evaluate_policy', 'format_policy_terminal', 'has_linked_issue', 'hasLinkedIssue', 'matches_protected', 'parse_policy', 'DEFAULT_ORIGIN', 'NPX_COMMAND',
     'PREFLIGHT_PROTOCOL', 'UVX_COMMAND', 'clean_origin', 'evaluate_preflight', 'format_preflight_terminal',
     'receipt_markdown', 'render_agent_rule', 'VERSION', 'breaker_health', 'fetch_receipt', 'fetch_remote_policy',

@@ -13,7 +13,7 @@ import {remoteOptions, fetchRemotePolicy, formatServerPolicy, fetchTriage, fillH
   fetchReceipt, formatReceiptTerminal, formatReceiptMarkdown, fetchStanding, formatStandingTerminal, formatStandingMarkdown,
   cleanBountyCmd, cleanBountyCredits, cleanBountyEcosystem, cleanClearingTx, cleanIssueUrl, cleanSelfVouchHandle, cleanWorkBillId, cleanWorkObservationId, cleanWorkPrRef, cleanWorkSummary, fetchPassport, formatPassportTerminal, formatPassportMarkdown, formatPostedBountyTerminal, formatSelfVouchTerminal, formatSubmittedWorkMarkdown, formatSubmittedWorkTerminal, postBounty, postSelfVouch, submitWork,
   fetchWork, formatWorkTerminal, formatWorkMarkdown} from './remote.js';
-import {serveMcp} from './mcp.js';
+import {MCP_TOOLSETS, serveMcp} from './mcp.js';
 import {proveCheckout, formatProofTerminal} from './prove.js';
 import {hookStatus, installHook, uninstallHook, formatHookTerminal} from './hook.js';
 import {initIdentity, showIdentity, loadIdentity, signIdentityMessage, verifyIdentitySignature, bindGithubIdentity,
@@ -60,7 +60,7 @@ import {asciiJson, decodeUtf8, displayText, fail, GitBillsError} from './text.js
 const USAGE = `gitbills ${VERSION}: PR security X-Ray, AGENTS.md policy, queue triage and standing for GitHub pull requests.
 
 Usage:
-  gitbills init [--repo OWNER/REPO] [--cwd DIR] [--dry-run] [--write] [--force] [--private] [--publish-proof] [--action-sha SHA40] [--json | --markdown]
+  gitbills init [--repo OWNER/REPO] [--cwd DIR] [--all] [--mcp] [--agents-md] [--pr-template] [--dry-run] [--write] [--force] [--private] [--publish-proof] [--action-sha SHA40] [--json | --markdown]
   gitbills preflight [--diff FILE|- | --base REF] [--title TEXT] [--body TEXT | --body-file FILE|-]
                      [--repo OWNER/REPO] [--pr N] [--policy FILE | --no-policy] [--require-linked-issue] [--cwd DIR]
                      [--markdown [--author LOGIN] | --json | --sarif | --junit | --claude-rule]
@@ -91,7 +91,7 @@ Usage:
   gitbills clear [status | tick | scorecard | solve <FILE|-> | verify <FILE|-> | settle-residual | verify-residual <FILE|-> | residuals] [--json]
   gitbills credit [HANDLE] [--json]
   gitbills hook [install | uninstall | status] [--hook pre-push|pre-commit] [--force] [--json]
-  gitbills mcp
+  gitbills mcp [--toolset core|full]
 
 preflight and prove run offline and send nothing. policy OWNER/REPO, triage, receipt and standing read gitbills.com
 (GITBILLS_ORIGIN overrides it) and the GitHub API (GITHUB_TOKEN or GH_TOKEN is used when set). mcp serves them
@@ -124,7 +124,7 @@ A pull request's commit-pinned GitBills receipt and badge Markdown.`,
 The vouch comment for one exact 40-hex commit (short SHAs are refused); --post checks the head and posts it with gh.`,
   'self-vouch': `Usage: gitbills self-vouch OWNER/REPO#N --tx <8..64hex> --login <github_login> [--handle H] [--origin URL] [--json]\n\nSubmit a zero-capital Suffolk self-vouch for a pull request.`,
   'post-bounty': `Usage: gitbills post-bounty <issue_url> [--credits N] [--cmd TEXT] [--ecosystem ECO] [--handle H] [--origin URL] [--json]\n\nRegister a GitHub issue on the GitBills cross-repo Work Bill board.`,
-  init: `Usage: gitbills init [--repo OWNER/REPO] [--cwd DIR] [--dry-run] [--write] [--force] [--private] [--publish-proof] [--action-sha <40-hex>] [--json | --markdown]\n\nBootstrap any repository with .mcp.json, .vscode/mcp.json, AGENTS.md, SHA-pinned anti-tautology.yml CI gate, and PR template.`,
+  init: `Usage: gitbills init [--repo OWNER/REPO] [--cwd DIR] [--all] [--mcp] [--agents-md] [--pr-template] [--dry-run] [--write] [--force] [--private] [--publish-proof] [--action-sha <40-hex>] [--json | --markdown]\n\nBootstrap any repository with the SHA-pinned anti-tautology.yml CI gate (default), plus optional .mcp.json/.vscode/mcp.json (--mcp), AGENTS.md (--agents-md), PR template (--pr-template), or all five (--all).`,
   'submit-work': `Usage: gitbills submit-work --pr <url|OWNER/REPO#N> --login <github_login> [--bill-id gbw_...] [--issue-url URL] [--obs gbo_...] [--sha <40-hex>] [--summary TEXT] [--origin URL] [--json | --markdown]\n\nClaim a native or cross-repo GitBills Work Bill with execution proof.`,
   passport: `Usage: gitbills passport LOGIN [--markdown | --json]
 Fetch a contributor's verified GitBills Credibility Passport and embeddable README shield.`,
@@ -263,7 +263,7 @@ Exit 0: discovered, proven or claimed; 1: proof failed, missing identity or remo
 Autonomous Proof-of-Useful-Work worker (gitbills-worker-feed/1): read open Scout Bills, unchallenged attestations,
 and clearable Suffolk cycles, or run bounded local execution proofs and challenges strictly from caller-supplied test commands.
 Exit 0: fetched or completed; 1: missing identity or remote failure; 2: bad usage.`,
-  mcp: 'Usage: gitbills mcp   (an MCP server on standard input and output)',
+  mcp: 'Usage: gitbills mcp [--toolset core|full]   (an MCP server on standard input and output; default: core [5 tools], or full [26 tools])',
 };
 
 const USAGE_CODES = new Set(['usage', 'invalid_repo', 'invalid_pr', 'invalid_login', 'invalid_sha', 'invalid_field',
@@ -565,10 +565,10 @@ async function cmdPostBounty(args, ctx) {
 async function cmdInit(args, ctx) {
   const {opts, pos} = parseArgs(args, {
     values: ['--repo', '--cwd', '--action-sha'],
-    bools: ['--dry-run', '--write', '--force', '--private', '--publish-proof', '--json', '--markdown'],
+    bools: ['--all', '--mcp', '--agents-md', '--pr-template', '--dry-run', '--write', '--force', '--private', '--publish-proof', '--json', '--markdown'],
   });
   if (opts['--help']) { ctx.out(HELP.init); return 0; }
-  if (pos.length) usage('init takes flags (--repo, --cwd, --dry-run, --force, --private, --publish-proof), not positional arguments.');
+  if (pos.length) usage('init takes flags (--repo, --cwd, --all, --mcp, --agents-md, --pr-template, --dry-run, --force, --private, --publish-proof), not positional arguments.');
   if (opts['--json'] && opts['--markdown']) usage('--json and --markdown cannot be used together.');
   if (opts['--dry-run'] && opts['--write']) usage('--dry-run and --write cannot be used together.');
   const doWrite = !opts['--dry-run'];
@@ -580,6 +580,10 @@ async function cmdInit(args, ctx) {
     write: doWrite,
     force: Boolean(opts['--force']),
     actionSha: opts['--action-sha'] !== undefined ? opts['--action-sha'] : null,
+    all: Boolean(opts['--all']),
+    mcp: Boolean(opts['--mcp']),
+    agentsMd: Boolean(opts['--agents-md']),
+    prTemplate: Boolean(opts['--pr-template']),
   });
   ctx.out(opts['--json'] ? asciiJson(res) : opts['--markdown'] ? formatInitMarkdown(res) : formatInitTerminal(res));
   return 0;
@@ -2207,10 +2211,13 @@ async function cmdBill(args, ctx) {
 }
 
 async function cmdMcp(args, ctx) {
-  const {opts, pos} = parseArgs(args, {});
+  const {opts, pos} = parseArgs(args, {values: ['--toolset']});
   if (opts['--help']) { ctx.out(HELP.mcp); return 0; }
   if (pos.length) usage(`unexpected argument ${displayText(pos[0], 60)}`);
-  return serveMcp({input: ctx.stdin, output: ctx.stdout, env: ctx.env, fetchImpl: ctx.fetchImpl});
+  const rawToolset = opts['--toolset'] !== undefined ? opts['--toolset'] : (ctx.env.GITBILLS_MCP_TOOLSET || 'core');
+  const toolset = typeof rawToolset === 'string' ? rawToolset.trim().toLowerCase() : '';
+  if (!MCP_TOOLSETS.includes(toolset)) usage('--toolset must be core or full');
+  return serveMcp({input: ctx.stdin, output: ctx.stdout, env: ctx.env, fetchImpl: ctx.fetchImpl, toolset});
 }
 
 const COMMANDS = {init: cmdInit, preflight: cmdPreflight, policy: cmdPolicy, triage: cmdTriage, receipt: cmdReceipt, vouch: cmdVouch, standing: cmdStanding, passport: cmdPassport, 'self-vouch': cmdSelfVouch, 'post-bounty': cmdPostBounty, 'submit-work': cmdSubmitWork, work: cmdWork,
