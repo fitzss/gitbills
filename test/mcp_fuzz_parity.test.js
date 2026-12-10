@@ -215,8 +215,8 @@ function runMcpServer(cmd, args, input, env) {
   });
 }
 
-test('1,000-case deterministic seeded (20261209) Node <-> Python 21-tool stdio MCP parity', async () => {
-  assert.equal(MCP_TOOLS.length, 21);
+test('1,000-case deterministic seeded (20261209) Node <-> Python 22-tool stdio MCP parity', async () => {
+  assert.equal(MCP_TOOLS.length, 22);
   const cases = generateCases(SEED, TOTAL_CASES);
   assert.equal(cases.length, TOTAL_CASES);
 
