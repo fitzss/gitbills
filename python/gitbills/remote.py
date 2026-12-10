@@ -23,7 +23,7 @@ from urllib.parse import quote, urlsplit
 from .preflight import DEFAULT_ORIGIN, clean_origin
 from .text import GitBillsError, decode_utf8, display_text, fail, js_num, md_code
 from .version import VERSION
-from .vouch import clean_login, clean_repo, parse_pr_ref, vouch_command
+from .vouch import clean_login, clean_repo, parse_pr_ref, vouch_command, clean_sha
 
 DEFAULT_GITHUB_API = 'https://api.github.com'
 USER_AGENT = 'gitbills-cli/%s' % VERSION
@@ -1193,6 +1193,210 @@ def format_posted_bounty_terminal(b) -> str:
     if b.get('handle'):
         lines.append('  Handle: %s' % b['handle'])
     return '\n'.join(lines)
+
+
+
+# submit-work: claim a native or cross-repo /work bill with execution proof (POST ${origin}/pilot/v1/gitbills/work/submit).
+SUBMIT_WORK_PROTOCOL = 'gitbills-work-claim/1'
+_PR_URL_RE = re.compile(r'^https://github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/([A-Za-z0-9._-]{1,100})/pull/([1-9][0-9]{0,9})\Z')
+_WORK_BILL_ID_RE = re.compile(r'^gbw_[0-9a-f]{8,64}\Z')
+_WORK_OBS_ID_RE = re.compile(r'^gbo_[0-9a-f]{8,64}\Z')
+
+
+def clean_work_pr_ref(v):
+    if not isinstance(v, str):
+        fail('invalid_field', 'pr must be https://github.com/OWNER/REPO/pull/N or OWNER/REPO#N.')
+    t = v.strip()
+    m = _PR_URL_RE.match(t)
+    if m:
+        repo = clean_repo('%s/%s' % (m.group(1), m.group(2)))
+        pr_number = int(m.group(3))
+        if pr_number < 1 or pr_number > _SAFE_INT_MAX:
+            fail('invalid_field', 'pr must include a positive integer pull request number.')
+        return ('https://github.com/%s/pull/%d' % (repo, pr_number), '%s#%d' % (repo, pr_number), repo, pr_number)
+    try:
+        repo, pr_number = parse_pr_ref(t)
+    except Exception:
+        fail('invalid_field', 'pr must be https://github.com/OWNER/REPO/pull/N or OWNER/REPO#N.')
+    return ('https://github.com/%s/pull/%d' % (repo, pr_number), '%s#%d' % (repo, pr_number), repo, pr_number)
+
+
+def clean_work_bill_id(v):
+    if v is None:
+        return None
+    if not isinstance(v, str) or not _WORK_BILL_ID_RE.match(v.strip()):
+        fail('invalid_field', 'bill_id must match gbw_<8..64 lowercase hex>.')
+    return v.strip()
+
+
+def clean_work_observation_id(v):
+    if v is None:
+        return None
+    if not isinstance(v, str) or not _WORK_OBS_ID_RE.match(v.strip()):
+        fail('invalid_field', 'observation_id must match gbo_<8..64 lowercase hex>.')
+    return v.strip()
+
+
+def clean_work_summary(v):
+    if v is None:
+        return None
+    if not isinstance(v, str):
+        fail('invalid_field', 'summary must be a non-empty printable ASCII string (1 to 512 chars).')
+    t = v.strip()
+    if len(t) < 1 or len(t) > 512 or not _PRINTABLE_ASCII_RE.match(t):
+        fail('invalid_field', 'summary must be a non-empty printable ASCII string (1 to 512 chars).')
+    return t
+
+
+def normalize_submitted_work(j, pr_url: str, pr_ref: str, repo: str, pr_number: int, login: str,
+                             bill_id=None, issue_url=None, observation_id=None, commit_sha=None,
+                             summary=None, origin: str = DEFAULT_ORIGIN, status_code: int = 201) -> dict:
+    """Normalize gitbills.com submit-work JSON into gitbills-work-claim/1 (src/remote.js normalizeSubmittedWork)."""
+    top = j if _is_obj(j) else {}
+    c = top['claim'] if _is_obj(top.get('claim')) else top
+
+    def pick_str(k, fallback=None):
+        val = c.get(k)
+        return val.strip() if isinstance(val, str) and val.strip() else fallback
+
+    top_cid = top.get('claim_id')
+    claim_id = pick_str('claim_id', top_cid.strip() if isinstance(top_cid, str) and top_cid.strip() else '')
+    out_bill_id = pick_str('bill_id', bill_id)
+    out_issue_url = pick_str('issue_url', issue_url)
+    out_obs_id = pick_str('observation_id', observation_id)
+    out_sha = pick_str('commit_sha', commit_sha)
+    out_summary = pick_str('summary', summary)
+    status = pick_str('status', 'proven' if status_code == 200 else 'proof_pending')
+    vbb_raw = c.get('verified_by_bwrap')
+    verified_by_bwrap = vbb_raw if isinstance(vbb_raw, bool) else (status == 'proven')
+    pu_raw = c.get('proof_url')
+    proof_url = (pu_raw if isinstance(pu_raw, str) and _SAFE_BADGE_URL_RE.match(pu_raw)
+                 else ('%s/tx/%s' % (origin, out_obs_id) if out_obs_id else '%s/work' % origin))
+    pas_raw = c.get('passport_url')
+    passport_url = (pas_raw if isinstance(pas_raw, str) and _SAFE_BADGE_URL_RE.match(pas_raw)
+                    else '%s/%s' % (origin, login))
+    bs_raw = c.get('badge_svg_url')
+    badge_svg_url = (bs_raw if isinstance(bs_raw, str) and _SAFE_BADGE_URL_RE.match(bs_raw)
+                     else '%s/badge/contributor/%s.svg' % (origin, login))
+    default_md = (
+        '[![GitBills Verified Proof](%s/badge/pr/%s/%d.svg)](%s)\n'
+        'Author Credibility Passport: [@%s on GitBills](%s)'
+        % (origin, repo, pr_number, proof_url, login, passport_url)
+    )
+    umd_c = c.get('upstream_pr_markdown')
+    umd_t = top.get('upstream_pr_markdown')
+    upstream_md = (umd_c.strip() if isinstance(umd_c, str) and umd_c.strip()
+                   else umd_t.strip() if isinstance(umd_t, str) and umd_t.strip() else default_md)
+    upg_raw = top.get('upgraded')
+    upgraded = upg_raw if isinstance(upg_raw, bool) else (status_code == 200)
+    claim = {
+        'protocol': SUBMIT_WORK_PROTOCOL,
+        'claim_id': claim_id,
+        'bill_id': out_bill_id,
+        'issue_url': out_issue_url,
+        'pr_repo': repo,
+        'pr_number': pr_number,
+        'pr_ref': pr_ref,
+        'pr_url': pr_url,
+        'commit_sha': out_sha,
+        'contributor_login': login,
+        'status': status,
+        'verified_by_bwrap': verified_by_bwrap,
+        'observation_id': out_obs_id,
+        'proof_url': proof_url,
+        'passport_url': passport_url,
+        'badge_svg_url': badge_svg_url,
+        'upstream_pr_markdown': upstream_md,
+        'summary': out_summary,
+    }
+    return {
+        'protocol': SUBMIT_WORK_PROTOCOL,
+        'ok': True,
+        'status': status,
+        'upgraded': upgraded,
+        'claim_id': claim_id,
+        'bill_id': out_bill_id,
+        'issue_url': out_issue_url,
+        'pr_repo': repo,
+        'pr_number': pr_number,
+        'pr_ref': pr_ref,
+        'pr_url': pr_url,
+        'commit_sha': out_sha,
+        'contributor_login': login,
+        'verified_by_bwrap': verified_by_bwrap,
+        'observation_id': out_obs_id,
+        'proof_url': proof_url,
+        'passport_url': passport_url,
+        'badge_svg_url': badge_svg_url,
+        'upstream_pr_markdown': upstream_md,
+        'summary': out_summary,
+        'claim': claim,
+    }
+
+
+def submit_work(pr_url, login, bill_id=None, issue_url=None, observation_id=None, commit_sha=None,
+                summary=None, origin: str = DEFAULT_ORIGIN, opener=None) -> dict:
+    """Claim a native or cross-repo Work Bill via POST ${origin}/pilot/v1/gitbills/work/submit."""
+    canonical_pr_url, pr_ref, repo, pr_number = clean_work_pr_ref(pr_url)
+    clean_user = clean_login(login)
+    clean_bill = clean_work_bill_id(bill_id)
+    clean_issue = clean_issue_url(issue_url)[0] if issue_url is not None else None
+    clean_obs = clean_work_observation_id(observation_id)
+    clean_commit = clean_sha(commit_sha) if commit_sha is not None else None
+    clean_sum = clean_work_summary(summary)
+    base = clean_origin(origin)
+    payload = {
+        'pr_url': canonical_pr_url,
+        'contributor_login': clean_user,
+    }
+    if clean_bill is not None:
+        payload['bill_id'] = clean_bill
+    if clean_issue is not None:
+        payload['issue_url'] = clean_issue
+    if clean_obs is not None:
+        payload['observation_id'] = clean_obs
+    if clean_commit is not None:
+        payload['commit_sha'] = clean_commit
+    if clean_sum is not None:
+        payload['summary'] = clean_sum
+    url = '%s/pilot/v1/gitbills/work/submit' % base
+    r = request_json(url, method='POST', body=json.dumps(payload, separators=(',', ':')),
+                     headers={'content-type': 'application/json'}, opener=opener)
+    if r['status'] < 200 or r['status'] >= 300:
+        _http_fail(r['status'], urllib.parse.urlparse(url).netloc, 'submit-work')
+    if not _is_obj(r['json']):
+        fail('invalid_response', 'gitbills.com answered without a JSON object.')
+    return normalize_submitted_work(
+        r['json'], canonical_pr_url, pr_ref, repo, pr_number, clean_user,
+        clean_bill, clean_issue, clean_obs, clean_commit, clean_sum, base, r['status'],
+    )
+
+
+def format_submitted_work_terminal(w) -> str:
+    """Terminal summary for a submitted work claim (src/remote.js formatSubmittedWorkTerminal)."""
+    lines = [
+        'GitBills work claim: %s (%s)' % (w['pr_ref'], w['status']),
+        '  Claim ID: %s' % (w['claim_id'] or 'pending'),
+        '  Contributor: @%s' % w['contributor_login'],
+        '  PR: %s' % w['pr_url'],
+        '  Proof URL: %s' % w['proof_url'],
+        '  Passport: %s' % w['passport_url'],
+    ]
+    if w.get('bill_id'):
+        lines.append('  Bill ID: %s' % w['bill_id'])
+    if w.get('observation_id'):
+        lines.append('  Observation: %s' % w['observation_id'])
+    if w.get('commit_sha'):
+        lines.append('  Commit: %s' % w['commit_sha'])
+    return '\n'.join(lines)
+
+
+def format_submitted_work_markdown(w) -> str:
+    """Markdown proof + passport badge for a submitted work claim (src/remote.js formatSubmittedWorkMarkdown)."""
+    c = w.get('claim')
+    if isinstance(c, dict) and isinstance(c.get('upstream_pr_markdown'), str):
+        return c['upstream_pr_markdown']
+    return w.get('upstream_pr_markdown') or ''
 
 
 def remote_options(env) -> dict:

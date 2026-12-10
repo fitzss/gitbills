@@ -57,7 +57,7 @@ class _MockWorkHandler(http.server.BaseHTTPRequestHandler):
 
 class PostBountyTests(unittest.TestCase):
     def test_mcp_tool_registered(self):
-        self.assertEqual(len(MCP_TOOLS), 24)
+        self.assertEqual(len(MCP_TOOLS), 25)
         tools = [t for t in MCP_TOOLS if t['name'] == 'gitbills_post_bounty']
         self.assertEqual(len(tools), 1)
         t = tools[0]

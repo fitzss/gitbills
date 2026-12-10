@@ -90,14 +90,14 @@ class McpTests(unittest.TestCase):
                           'gitbills_verify_bill', 'gitbills_credit', 'gitbills_bills', 'gitbills_attest', 'gitbills_clear',
                           'gitbills_challenge', 'gitbills_scout', 'gitbills_worker_feed', 'gitbills_par_scorecard',
                           'gitbills_observatory', 'gitbills_verify_request', 'gitbills_house', 'gitbills_agent_index',
-                          'gitbills_review_request', 'gitbills_submit_review', 'gitbills_self_vouch', 'gitbills_post_bounty'])
+                          'gitbills_review_request', 'gitbills_submit_review', 'gitbills_self_vouch', 'gitbills_post_bounty', 'gitbills_submit_work_proof'])
         for t in r[2]['result']['tools']:
             self.assertEqual((t['inputSchema']['type'], t['inputSchema']['additionalProperties']), ('object', False))
             self.assertEqual(t['annotations'], {
                 'readOnlyHint': t['name'] not in (
                     'gitbills_prove', 'gitbills_clear', 'gitbills_challenge', 'gitbills_scout',
                     'gitbills_worker_feed', 'gitbills_par_scorecard', 'gitbills_verify_request', 'gitbills_house',
-                    'gitbills_review_request', 'gitbills_submit_review', 'gitbills_self_vouch', 'gitbills_post_bounty',
+                    'gitbills_review_request', 'gitbills_submit_review', 'gitbills_self_vouch', 'gitbills_post_bounty', 'gitbills_submit_work_proof',
                 ),
                 'destructiveHint': False,
                 'openWorldHint': t['name'] not in ('gitbills_preflight', 'gitbills_prove', 'gitbills_verify_bill'),
@@ -230,7 +230,7 @@ class McpTests(unittest.TestCase):
         self.assertIsNone(handle_mcp_message({'jsonrpc': '2.0', 'id': 1, 'result': {}}))
         self.assertEqual(handle_mcp_message(None), {'jsonrpc': '2.0', 'id': None, 'error': {'code': -32600, 'message': 'Invalid Request'}})
         self.assertEqual(handle_mcp_message({'jsonrpc': '1.0', 'id': 1, 'method': 'ping'})['error']['code'], -32600)
-        self.assertEqual(len(MCP_TOOLS), 24)
+        self.assertEqual(len(MCP_TOOLS), 25)
 
     @unittest.skipUnless(shutil.which('git'), 'git is not installed')
     def test_preflight_a_git_checkout_against_its_base(self):

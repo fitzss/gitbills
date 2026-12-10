@@ -11,7 +11,7 @@ import {cleanRepo, cleanLogin, cleanSha, parsePrRef, vouchCommand} from './vouch
 import {VERSION} from './version.js';
 import {remoteOptions, fetchRemotePolicy, formatServerPolicy, fetchTriage, fillHeadShas, formatTriageTerminal, formatTriageMarkdown,
   fetchReceipt, formatReceiptTerminal, formatReceiptMarkdown, fetchStanding, formatStandingTerminal, formatStandingMarkdown,
-  cleanBountyCmd, cleanBountyCredits, cleanBountyEcosystem, cleanClearingTx, cleanIssueUrl, cleanSelfVouchHandle, fetchPassport, formatPassportTerminal, formatPassportMarkdown, formatPostedBountyTerminal, formatSelfVouchTerminal, postBounty, postSelfVouch,
+  cleanBountyCmd, cleanBountyCredits, cleanBountyEcosystem, cleanClearingTx, cleanIssueUrl, cleanSelfVouchHandle, cleanWorkBillId, cleanWorkObservationId, cleanWorkPrRef, cleanWorkSummary, fetchPassport, formatPassportTerminal, formatPassportMarkdown, formatPostedBountyTerminal, formatSelfVouchTerminal, formatSubmittedWorkMarkdown, formatSubmittedWorkTerminal, postBounty, postSelfVouch, submitWork,
   fetchWork, formatWorkTerminal, formatWorkMarkdown} from './remote.js';
 import {serveMcp} from './mcp.js';
 import {proveCheckout, formatProofTerminal} from './prove.js';
@@ -70,6 +70,7 @@ Usage:
   gitbills passport LOGIN [--markdown | --json]
   gitbills self-vouch OWNER/REPO#N --tx HEX --login LOGIN [--handle H] [--origin URL] [--json]
   gitbills post-bounty ISSUE_URL [--credits N] [--cmd TEXT] [--ecosystem ECO] [--handle H] [--origin URL] [--json]
+  gitbills submit-work --pr PR_URL_OR_REF --login LOGIN [--bill-id gbw_...] [--issue-url URL] [--obs gbo_...] [--sha SHA40] [--summary TEXT] [--origin URL] [--json | --markdown]
   gitbills work [--repo OWNER/REPO] [--limit N] [--origin URL] [--json | --markdown]
   gitbills prove [--base REF] [--sandbox none|bwrap|auto] [--ro-bind DIR]... [--test-file PATH]... [--timeout SEC] [--json | --markdown] -- PROGRAM [ARGS...]
   gitbills attest [run | verify <FILE|-> | list] [--pr N|OWNER/REPO#N] [--trailer] [--post] [--json] [-- PROGRAM...]
@@ -121,6 +122,7 @@ A pull request's commit-pinned GitBills receipt and badge Markdown.`,
 The vouch comment for one exact 40-hex commit (short SHAs are refused); --post checks the head and posts it with gh.`,
   'self-vouch': `Usage: gitbills self-vouch OWNER/REPO#N --tx <8..64hex> --login <github_login> [--handle H] [--origin URL] [--json]\n\nSubmit a zero-capital Suffolk self-vouch for a pull request.`,
   'post-bounty': `Usage: gitbills post-bounty <issue_url> [--credits N] [--cmd TEXT] [--ecosystem ECO] [--handle H] [--origin URL] [--json]\n\nRegister a GitHub issue on the GitBills cross-repo Work Bill board.`,
+  'submit-work': `Usage: gitbills submit-work --pr <url|OWNER/REPO#N> --login <github_login> [--bill-id gbw_...] [--issue-url URL] [--obs gbo_...] [--sha <40-hex>] [--summary TEXT] [--origin URL] [--json | --markdown]\n\nClaim a native or cross-repo GitBills Work Bill with execution proof.`,
   passport: `Usage: gitbills passport LOGIN [--markdown | --json]
 Fetch a contributor's verified GitBills Credibility Passport and embeddable README shield.`,
   work: `Usage: gitbills work [--repo OWNER/REPO] [--limit N] [--origin URL] [--json | --markdown]
@@ -553,6 +555,41 @@ async function cmdPostBounty(args, ctx) {
     fetchImpl: o.fetchImpl,
   });
   ctx.out(opts['--json'] ? asciiJson(res) : formatPostedBountyTerminal(res));
+  return 0;
+}
+
+
+async function cmdSubmitWork(args, ctx) {
+  const {opts, pos} = parseArgs(args, {
+    values: ['--pr', '--login', '--bill-id', '--issue-url', '--obs', '--sha', '--summary', '--origin'],
+    bools: ['--json', '--markdown'],
+  });
+  if (opts['--help']) { ctx.out(HELP['submit-work']); return 0; }
+  if (pos.length) usage('submit-work takes flags (--pr and --login), not positional arguments.');
+  if (opts['--json'] && opts['--markdown']) usage('--json and --markdown cannot be used together.');
+  if (opts['--pr'] === undefined) usage('pass --pr <https://github.com/OWNER/REPO/pull/N | OWNER/REPO#N>.');
+  if (opts['--login'] === undefined) usage('pass --login <github_login>.');
+  const parsedPr = cleanWorkPrRef(opts['--pr']);
+  const login = cleanLogin(opts['--login']);
+  const billId = opts['--bill-id'] !== undefined ? cleanWorkBillId(opts['--bill-id']) : null;
+  const issueUrl = opts['--issue-url'] !== undefined ? cleanIssueUrl(opts['--issue-url']).issueUrl : null;
+  const observationId = opts['--obs'] !== undefined ? cleanWorkObservationId(opts['--obs']) : null;
+  const commitSha = opts['--sha'] !== undefined ? cleanSha(opts['--sha']) : null;
+  const summary = opts['--summary'] !== undefined ? cleanWorkSummary(opts['--summary']) : null;
+  const o = remoteOpts(ctx);
+  const origin = opts['--origin'] !== undefined ? cleanOrigin(opts['--origin']) : o.origin;
+  const res = await submitWork({
+    prUrl: parsedPr.prUrl,
+    login,
+    billId,
+    issueUrl,
+    observationId,
+    commitSha,
+    summary,
+    origin,
+    fetchImpl: o.fetchImpl,
+  });
+  ctx.out(opts['--json'] ? asciiJson(res) : opts['--markdown'] ? formatSubmittedWorkMarkdown(res) : formatSubmittedWorkTerminal(res));
   return 0;
 }
 
@@ -2150,7 +2187,7 @@ async function cmdMcp(args, ctx) {
   return serveMcp({input: ctx.stdin, output: ctx.stdout, env: ctx.env, fetchImpl: ctx.fetchImpl});
 }
 
-const COMMANDS = {preflight: cmdPreflight, policy: cmdPolicy, triage: cmdTriage, receipt: cmdReceipt, vouch: cmdVouch, standing: cmdStanding, passport: cmdPassport, 'self-vouch': cmdSelfVouch, 'post-bounty': cmdPostBounty, work: cmdWork,
+const COMMANDS = {preflight: cmdPreflight, policy: cmdPolicy, triage: cmdTriage, receipt: cmdReceipt, vouch: cmdVouch, standing: cmdStanding, passport: cmdPassport, 'self-vouch': cmdSelfVouch, 'post-bounty': cmdPostBounty, 'submit-work': cmdSubmitWork, work: cmdWork,
   prove: cmdProve, attest: cmdAttest, observatory: cmdObservatory, observe: cmdObserve, 'verify-request': cmdVerifyRequest,
   review: cmdReview, house: cmdHouse, node: cmdNode, hook: cmdHook, id: cmdId, endorse: cmdEndorse, bill: cmdBill, clear: cmdClear,
   challenge: cmdChallenge, scout: cmdScout, worker: cmdWorker, credit: cmdCredit, mcp: cmdMcp};
