@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.0
+- Added JUnit XML (`--junit`) output to `gitbills preflight` across Node and Python (PR #24 by `@alisayfeddine`).
+- Added Rust (`tests/*.rs`, `benches/*.rs`, fixtures) proof vectors and Node/Python parity tests to `gitbills prove` (PR #27 by `@foredstudio`).
+- Added `gitbills work` CLI (`--repo`, `--limit`, `--json`, `--markdown`) and `gitbills_list_bounties` stdio MCP tool (PR #29 by `@foredstudio`).
+- Added `gitbills self-vouch` CLI and `gitbills_self_vouch` stdio MCP tool for zero-capital Suffolk clearing self-vouches -- 23 stdio MCP tools with 1,000-case Node/Python parity (PR #31 by `@foredstudio`).
+
 ## 0.12.2
 - Added catastrophic_file_truncation anti-slop rule (Node + Python parity) catching accidental LLM partial-rewrite file wipes while avoiding false positives on refactors, extractions, and full file deletions.
 
