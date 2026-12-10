@@ -1,0 +1,31 @@
+{
+  "protocol": "gitbills-preflight/1",
+  "verdict": "blocked_policy",
+  "grade": "B",
+  "security_risk_score": 25,
+  "slop_score": 10,
+  "findings": [
+    {
+      "path": "src/auth.js",
+      "line": 42,
+      "severity": "high",
+      "source": "security",
+      "rule": "hardcoded_secret",
+      "remediation": "Move credential into an environment variable."
+    },
+    {
+      "path": "integrations/nvim/init.lua",
+      "line": 1,
+      "severity": "medium",
+      "source": "policy",
+      "rule": "protected_path_touched",
+      "remediation": "Maintainer review required for integrations/."
+    },
+    {
+      "severity": "medium",
+      "source": "slop",
+      "rule": "missing_linked_issue",
+      "remediation": "Add Closes #N to the pull request description."
+    }
+  ]
+}
