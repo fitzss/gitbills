@@ -145,3 +145,4 @@ No checkout and no pull request code run (or use `pull_request` with `permission
 The `agents: ...` block gitbills.com suggests reads the same way, with or without bullets:
 [docs/agents-md.md](docs/agents-md.md). For agents: [SKILL.md](SKILL.md) and a
 [Claude Code hook](integrations/claude-code/gitbills-preflight.md).
+Adversarial AGENTS.md test vector suite
