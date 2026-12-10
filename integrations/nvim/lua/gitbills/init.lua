@@ -1,10 +1,10 @@
 -- Zero-dependency Neovim 0.10+ plugin for GitBills preflight & PR receipts.
 local M = {}
 
-M.DEFAULT_CMD = { 'uvx', '--from', 'gitbills==0.13.0', 'gitbills' }
+M.DEFAULT_CMD = { 'uvx', '--from', 'gitbills==0.14.0', 'gitbills' }
 
 local state = {
-  cmd = { 'uvx', '--from', 'gitbills==0.13.0', 'gitbills' },
+  cmd = { 'uvx', '--from', 'gitbills==0.14.0', 'gitbills' },
   args = {},
   in_flight = false,
 }

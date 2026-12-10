@@ -112,7 +112,7 @@ const CLEAN_DIFF = [
 ].join('\n');
 
 test('gitbills v0.10.3: gitbills-house/1 12-line Schnorr statement, validation, and Node <-> Python parity', () => {
-  assert.equal(VERSION, '0.13.0');
+  assert.equal(VERSION, '0.14.0');
   assert.equal(MCP_TOOLS.length, 24);
   assert.match(createHouseId(), /^gbh_[0-9a-f]{16}$/);
   assert.deepEqual([...HOUSE_ECOSYSTEMS], ['python', 'javascript', 'typescript', 'rust', 'go', 'other']);

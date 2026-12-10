@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.0
+- Added `gitbills post-bounty` CLI and `gitbills_post_bounty` 24th stdio MCP tool for permissionless cross-repo issue syndication onto `/work`, with full Node/Python parity (PR #38 by `@foredstudio`).
+- Added TypeScript / Vitest & Jest proof vectors and Node/Python parity tests to `gitbills prove` (PR #37 by `@foredstudio`).
+- Added zero-dependency Neovim `:GitBillsPreflight` and `:GitBillsProve` Lua plugin (`integrations/nvim/`, PR #39 by `@foredstudio`).
+- Added offline GitLab CI and Forgejo/Codeberg Actions unified-diff adapter (`integrations/ci-adapters/`, PR #35 by `@foredstudio`).
+- Added zero-dependency Raycast quick-inspect extension (`integrations/raycast/`, PR #36 by `@foredstudio`).
+
 ## 0.13.0
 - Added JUnit XML (`--junit`) output to `gitbills preflight` across Node and Python (PR #24 by `@alisayfeddine`).
 - Added Rust (`tests/*.rs`, `benches/*.rs`, fixtures) proof vectors and Node/Python parity tests to `gitbills prove` (PR #27 by `@foredstudio`).
