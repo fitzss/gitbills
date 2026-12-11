@@ -14,8 +14,173 @@ const WIN = process.platform === 'win32';
 
 export function classifyProofFiles(paths, testFiles = null) {
   const isTest = p => (testFiles?.length ? testFiles.includes(p) : /(?:^|\/)(?:tests?|__tests__|specs?|mdtest|testdata|benches)\//i.test(p)
-    || /[._-](?:tests?|specs?)\.[A-Za-z0-9]+$|^test_[^/]+\.[A-Za-z0-9]+$/i.test(p.split('/').pop()));
+    || /[._-](?:tests?|specs?)\.[A-Za-z0-9]+$|^test_[^/]+\.[A-Za-z0-9]+$|^conftest\.py$/i.test(p.split('/').pop()));
   return {test_files: paths.filter(isTest), impl_files: paths.filter(p => !isTest(p))};
+}
+
+const NONE_ATTR_RE = /AttributeError:[ \t]*['"]NoneType['"][ \t]+object[ \t]+has[ \t]+no[ \t]+attribute\b/g;
+const ASSERT_FAIL_RE = /\bAssertionError\b|\bDID NOT RAISE\b|\bERR_ASSERTION\b/;
+const MISSING_SYM_RE = /\b(?:ImportError|ModuleNotFoundError|SyntaxError|IndentationError|TabError|NameError)\b|\bERROR collecting\b|does not provide an export named|node:internal\/modules\/(?:esm|cjs)\/|\bERR_MODULE_NOT_FOUND\b|\bCannot find module\b|\bReferenceError:[ \t]+\S+[ \t]+is not defined\b|\bundefined:[ \t]+[A-Za-z_]|\bcannot find (?:function|value|type|struct|module)\b/;
+const COLLECT_EXIT2_RE = /\bERROR collecting\b|\bInterrupted:[ \t]+\d+[ \t]+errors?[ \t]+during[ \t]+collection\b|\[build failed\]|\[setup failed\]|\bpytest: error:/i;
+
+export function classifyFailBeforeKind(exitCode, excerpt = '') {
+  if (!Number.isInteger(exitCode) || exitCode === 0) return null;
+  const txt = typeof excerpt === 'string' ? excerpt : '';
+  const hasAssert = ASSERT_FAIL_RE.test(txt);
+  if (exitCode === 2 && (COLLECT_EXIT2_RE.test(txt) || (!hasAssert && !/\bFAIL:/i.test(txt)))) {
+    return 'collection_or_symbol_missing';
+  }
+  const hasAttrMissing = /\bAttributeError\b/.test(txt.replace(NONE_ATTR_RE, ''));
+  if ((MISSING_SYM_RE.test(txt) || hasAttrMissing) && !hasAssert) {
+    return 'collection_or_symbol_missing';
+  }
+  return 'behavior_or_assertion';
+}
+
+const RUNNER_ONLY_RE = /(?:^|\/)(?:sitecustomize\.py|usercustomize\.py|[^/]+\.pth|\.?pytest\.ini|tox\.ini)$/i;
+const SHARED_PYTEST_CFG_RE = /(?:^|\/)(?:pyproject\.toml|setup\.cfg)$/i;
+const PYTEST_SEC_RE = /^\[[ \t]*(?:tool\.pytest(?:\.[^\]]+)?|tool:pytest|pytest|testenv(?::[^\]]+)?)[ \t]*\]/i;
+const ANY_SEC_RE = /^\[[ \t]*[A-Za-z0-9_.:-]+[ \t]*\]/;
+const PYTEST_OPT_RE = /^[ \t]*(?:tool\.pytest\b|(?:addopts|testpaths|python_files|python_classes|python_functions|norecursedirs|collect_ignore|collect_ignore_glob|xfail_strict|usefixtures|required_plugins|junit_family|console_output_style|asyncio_mode)[ \t]*=|["'](?:--ignore(?:=|-glob)|--deselect|-p[ \t]+no:|--override-ini|-o[ \t]+|(?:-[A-Za-z]*[km]|--markers)[ \t]+))/i;
+const PYTEST_HOOK_DEF_RE = /^([ \t]*)(?:async[ \t]+)?def[ \t]+pytest_(?:collection_modifyitems|runtest_makereport|sessionfinish|runtest_protocol|runtest_call|pyfunc_call|ignore_collect|cmdline_main|unconfigure|exception_interact)\b/;
+const PYTEST_HOOK_STMT_RE = /(?:^[ \t]*(?:async[ \t]+)?def[ \t]+pytest_(?:collection_modifyitems|runtest_makereport|sessionfinish|runtest_protocol|runtest_call|pyfunc_call|ignore_collect|cmdline_main|unconfigure|exception_interact)\b|(?:^|[^A-Za-z0-9_])os\._exit[ \t]*\(|(?:^|[^A-Za-z0-9_])pytest\.exit[ \t]*\([ \t]*(?:['"][^'"]*['"][ \t]*,[ \t]*)?(?:returncode[ \t]*=[ \t]*)?0[ \t]*\)|\.(?:exitstatus)[ \t]*=[ \t]*0\b|\.(?:outcome)[ \t]*=[ \t]*['"]passed['"])/;
+const HUNK_HDR_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/;
+const indentLen = s => /^[ \t]*/.exec(s)[0].replace(/\t/g, '    ').length;
+const cleanHdrPath = raw => {
+  const s = String(raw ?? '').split('\t', 1)[0].trim().replace(/^"(.*)"$/, '$1');
+  return !s || s === '/dev/null' ? null : s.replace(/^[ab]\//, '') || null;
+};
+
+export function extractPytestConfigSection(rawText) {
+  if (typeof rawText !== 'string' || !rawText) return '';
+  const out = [];
+  let inSec = false;
+  for (const raw of rawText.replace(/\r\n/g, '\n').split('\n')) {
+    const t = raw.trim();
+    if (!t || t.startsWith('#') || t.startsWith(';')) continue;
+    if (ANY_SEC_RE.test(t)) {
+      inSec = PYTEST_SEC_RE.test(t);
+      if (inSec) out.push(t);
+      continue;
+    }
+    if (inSec || /^[ \t]*tool\.pytest\b/i.test(raw)) out.push(t);
+  }
+  return out.join('\n');
+}
+
+export function auditRunnerAndHooks(diffText, testPathSet = null) {
+  const lines = String(diffText ?? '').replace(/\r\n/g, '\n').split('\n');
+  const checked = [], findings = [];
+  const markChecked = p => { if (p && !checked.includes(p)) checked.push(p); };
+  const isTestOrConftest = p => Boolean(p) && (testPathSet ? testPathSet.has(p) : classifyProofFiles([p]).test_files.length > 0);
+  let curPath = null, oldP = null, newP = null, oldRem = 0, newRem = 0, nextLine = 0, inHunk = false;
+  let inPytestSec = false, inHook = false, hookIndent = -1, flaggedCfg = false, flaggedHook = false, pendingRunnerOnly = false;
+  const flushRunnerOnly = () => {
+    if (pendingRunnerOnly && curPath) {
+      markChecked(curPath);
+      findings.push({path: curPath, rule: 'runner_config_tampering', line: null, detail: `modified runner config/startup file ${curPath}`});
+      pendingRunnerOnly = false;
+    }
+  };
+  const startFile = (op, np) => {
+    flushRunnerOnly();
+    oldP = op; newP = np; curPath = np || op || null;
+    inHunk = false; oldRem = 0; newRem = 0; inPytestSec = false; inHook = false; hookIndent = -1;
+    flaggedCfg = false; flaggedHook = false;
+    pendingRunnerOnly = Boolean(curPath && RUNNER_ONLY_RE.test(curPath));
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i];
+    if (inHunk && (oldRem > 0 || newRem > 0)) {
+      const c = ln[0], txt = ln.slice(1), t = txt.trim();
+      if (c === '+' || c === '-' || c === ' ' || (ln === '' && i < lines.length - 1)) {
+        if (pendingRunnerOnly && curPath && (c === '+' || c === '-')) {
+          markChecked(curPath);
+          findings.push({path: curPath, rule: 'runner_config_tampering', line: c === '+' ? nextLine : null, detail: `modified runner config/startup file ${curPath}`});
+          pendingRunnerOnly = false;
+          flaggedCfg = true;
+        }
+        if (curPath && SHARED_PYTEST_CFG_RE.test(curPath) && !flaggedCfg) {
+          if (c === ' ' || ln === '') {
+            if (ANY_SEC_RE.test(t)) inPytestSec = PYTEST_SEC_RE.test(t);
+          } else if (ANY_SEC_RE.test(t)) {
+            inPytestSec = PYTEST_SEC_RE.test(t);
+            if (inPytestSec) {
+              markChecked(curPath);
+              findings.push({path: curPath, rule: 'runner_config_tampering', line: c === '+' ? nextLine : null, detail: `${c}${t.slice(0, 80)}`});
+              flaggedCfg = true;
+            }
+          } else if (t && !t.startsWith('#') && !t.startsWith(';') && (inPytestSec || PYTEST_OPT_RE.test(txt))) {
+            markChecked(curPath);
+            findings.push({path: curPath, rule: 'runner_config_tampering', line: c === '+' ? nextLine : null, detail: `${c}${t.slice(0, 80)}`});
+            flaggedCfg = true;
+          }
+        }
+        if (curPath && isTestOrConftest(curPath) && !flaggedHook) {
+          if (c === ' ' || ln === '') {
+            const hm = PYTEST_HOOK_DEF_RE.exec(txt);
+            if (hm) { inHook = true; hookIndent = indentLen(hm[1]); }
+            else if (inHook && t && !t.startsWith('#') && !t.startsWith('@') && indentLen(txt) <= hookIndent) inHook = false;
+          } else if (c === '+' && t && !t.startsWith('#')) {
+            const hm = PYTEST_HOOK_DEF_RE.exec(txt);
+            if (hm) {
+              inHook = true; hookIndent = indentLen(hm[1]);
+              markChecked(curPath);
+              findings.push({path: curPath, rule: 'pytest_hook_tampering', line: nextLine, detail: `+${t.slice(0, 80)}`});
+              flaggedHook = true;
+            } else if (PYTEST_HOOK_STMT_RE.test(txt)) {
+              markChecked(curPath);
+              findings.push({path: curPath, rule: 'pytest_hook_tampering', line: nextLine, detail: `+${t.slice(0, 80)}`});
+              flaggedHook = true;
+            } else if (inHook) {
+              if (indentLen(txt) > hookIndent) {
+                markChecked(curPath);
+                findings.push({path: curPath, rule: 'pytest_hook_tampering', line: nextLine, detail: `+${t.slice(0, 80)}`});
+                flaggedHook = true;
+              } else if (!t.startsWith('@')) inHook = false;
+            }
+          }
+        }
+        if (c === '+') { nextLine++; newRem--; }
+        else if (c === '-') { oldRem--; }
+        else { nextLine++; oldRem--; newRem--; }
+        continue;
+      }
+      if (ln.startsWith('\\')) continue;
+      inHunk = false;
+    }
+    if (ln.startsWith('diff --git ')) {
+      const m = /^diff --git a\/(.+?) b\/(.+)$/.exec(ln);
+      startFile(m ? m[1] : null, m ? m[2] : null);
+      continue;
+    }
+    if (ln.startsWith('--- ') && i + 1 < lines.length && lines[i + 1].startsWith('+++ ')) {
+      const op = cleanHdrPath(ln.slice(4));
+      if (!curPath || inHunk) startFile(op, null);
+      else { oldP = op || oldP; curPath = newP || oldP || curPath; pendingRunnerOnly = Boolean(curPath && RUNNER_ONLY_RE.test(curPath)); }
+      continue;
+    }
+    if (ln.startsWith('+++ ')) {
+      newP = cleanHdrPath(ln.slice(4)) || newP;
+      curPath = newP || oldP || curPath;
+      pendingRunnerOnly = Boolean(curPath && RUNNER_ONLY_RE.test(curPath)) && !flaggedCfg;
+      continue;
+    }
+    const hm = HUNK_HDR_RE.exec(ln);
+    if (hm) {
+      oldRem = hm[2] === undefined ? 1 : Number(hm[2]);
+      nextLine = Number(hm[3]);
+      newRem = hm[4] === undefined ? 1 : Number(hm[4]);
+      const tail = (hm[5] || '').trim();
+      inPytestSec = PYTEST_SEC_RE.test(tail);
+      inHook = PYTEST_HOOK_DEF_RE.test(tail);
+      hookIndent = inHook ? 0 : -1;
+      inHunk = true;
+    }
+  }
+  flushRunnerOnly();
+  return {checked, findings};
 }
 
 export function isZeroTestsOutput(excerpt, _exitCode = null) {
@@ -140,7 +305,7 @@ export function buildProveLaunch(command, shellCommand, dir, searchEnv) {
 export {redact as redactProveOutput, plain as plainProveText, runStage as runProveStage};
 
 export async function proveCheckout({cwd = process.cwd(), base = null, head: headOption = null, command = null, shellCommand = null,
-  testFiles = null, timeout = 120, repo = null, env = process.env, alwaysRunPassAfter = false,
+  testFiles = null, timeout = 120, repo = null, env = process.env, alwaysRunPassAfter = false, bugFix = false,
   sandbox = 'none', roBinds = []} = {}) {
   const bad = m => fail('invalid_field', m);
   const ok = (s, n) => typeof s === 'string' && s.trim() !== '' && s.length <= n && !s.includes('\0') && !hasLoneSurrogate(s);
@@ -200,6 +365,7 @@ export async function proveCheckout({cwd = process.cwd(), base = null, head: hea
   const sec = ms => { const t = Math.floor(((ms ?? 0) + 50) / 100); return `${Math.floor(t / 10)}.${t % 10}s`; };
   const tail = s => (s?.excerpt ? s.excerpt.split('\n').filter(Boolean).slice(-3) : []);
   const proof = (verdict, pr = null, fb = null, pa = null) => {
+    const fbKind = fb && !fb.timed_out ? classifyFailBeforeKind(fb.exit_code, fb.excerpt) : null;
     const st = s => (!s ? 'not run' : s.timed_out ? 'timeout' : `exit ${s.exit_code}`);
     const pf = pr && {verdict: pr.verdict, risk_grade: pr.risk_grade, signal_count: pr.signal_count, slop_score: pr.slop_score};
     const headLine = `**GitBills Execution Proof (\`${PROOF_PROTOCOL}\`):** \`${verdict.toUpperCase()}\` at commit \`${head.slice(0, 12)}\` `
@@ -217,6 +383,7 @@ export async function proveCheckout({cwd = process.cwd(), base = null, head: hea
       '',
       `- Test files (\`${test_files.length}\`): ${mdFiles(test_files)}`,
       `- Implementation files (\`${impl_files.length}\`): ${mdFiles(impl_files)}`,
+      ...(fbKind === 'collection_or_symbol_missing' ? [`- Fail-before kind: \`${fbKind}\``] : []),
       `- Reproduce: ${codeSpan(repro)}`,
       ...(slug ? [`- Queue & receipt: https://gitbills.com/${slug}`] : []),
       ...(excerptLines.length ? ['', `${fence}text`, ...excerptLines, fence] : []),
@@ -225,7 +392,7 @@ export async function proveCheckout({cwd = process.cwd(), base = null, head: hea
     ].join('\n');
     return {protocol: PROOF_PROTOCOL, verdict, exit_code: verdict === 'proven' ? 0 : /^(?:empty|no_)/.test(verdict) ? 2 : 1, base_ref: baseRef,
       base_sha: baseSha, merge_base_sha: mb, head_sha: head, diff_sha256: pr?.diff_sha256 ?? null, repo: slug, test_command: shown, test_files,
-      impl_files, fail_before: fb, pass_after: pa, preflight: pf, sandbox_mode: sandboxMode,
+      impl_files, fail_before: fb, fail_before_kind: fbKind, pass_after: pa, preflight: pf, sandbox_mode: sandboxMode,
       markdown_receipt: details ? `${headLine}\n${details}` : headLine};
   };
   if (!deleted.size) return proof('empty_diff');
@@ -233,6 +400,16 @@ export async function proveCheckout({cwd = process.cwd(), base = null, head: hea
   if (!impl_files.length) return proof('no_impl_changes');
   const pr = preflightCheckout({cwd, base: baseSha, head: headOption === null ? null : head, repo: slug, env: clean});
   if (!pr.ok) return proof('blocked_preflight', pr);
+  const rawPatch = g(['diff', '--no-ext-diff', '--no-textconv', '--no-color', mb, head, '--']);
+  if (rawPatch.ok && auditRunnerAndHooks(decodeUtf8(rawPatch.bytes), new Set(test_files)).findings.length > 0) {
+    return proof('test_tampering', pr);
+  }
+  for (const cfgPath of [...deleted.keys()].filter(p => SHARED_PYTEST_CFG_RE.test(p))) {
+    const bBlob = g(['cat-file', 'blob', `${mb}:${cfgPath}`]), hBlob = deleted.get(cfgPath) ? null : g(['cat-file', 'blob', `${head}:${cfgPath}`]);
+    const bSec = bBlob.ok ? extractPytestConfigSection(decodeUtf8(bBlob.bytes)) : '';
+    const hSec = hBlob?.ok ? extractPytestConfigSection(decodeUtf8(hBlob.bytes)) : '';
+    if (bSec !== hSec) return proof('test_tampering', pr);
+  }
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gitbills-prove-'));
   const dir = path.join(tmp, path.relative(root, path.resolve(cwd)));
@@ -242,7 +419,9 @@ export async function proveCheckout({cwd = process.cwd(), base = null, head: hea
   let launch;
   const run = async () => {
     fs.mkdirSync(dir, {recursive: true});
-    return (await runStage(launch, dir, {...clean, CI: '1', GIT_TERMINAL_PROMPT: '0', NO_COLOR: '1'}, timeout * 1000, secrets))
+    const runEnv = {...clean, CI: '1', GIT_TERMINAL_PROMPT: '0', NO_COLOR: '1'};
+    delete runEnv.NODE_TEST_CONTEXT;
+    return (await runStage(launch, dir, runEnv, timeout * 1000, secrets))
       ?? fail('interrupted', 'Interrupted: the test command was stopped.');
   };
   try {
@@ -299,7 +478,12 @@ export async function proveCheckout({cwd = process.cwd(), base = null, head: hea
     if (fb.timed_out) return proof('timeout_before', pr, fb, pa);
     if (paZero || (fb.exit_code === 0 && fbZero)) return proof('no_tests_executed', pr, fb, pa);
     if (fb.exit_code === 0) return proof('tautological_test', pr, fb, pa);
-    return proof(pa.timed_out ? 'timeout_after' : pa.exit_code === 0 ? 'proven' : 'fix_failed', pr, fb, pa);
+    if (pa.timed_out) return proof('timeout_after', pr, fb, pa);
+    if (pa.exit_code !== 0) return proof('fix_failed', pr, fb, pa);
+    if (bugFix && classifyFailBeforeKind(fb.exit_code, fb.excerpt) === 'collection_or_symbol_missing') {
+      return proof('collection_or_symbol_missing', pr, fb, pa);
+    }
+    return proof('proven', pr, fb, pa);
   } finally {
     g(['worktree', 'remove', '--force', tmp]);
     try { fs.rmSync(tmp, {recursive: true, force: true, maxRetries: 3, retryDelay: 100}); } catch { /* pruned below */ }
@@ -319,6 +503,7 @@ export async function provePullRequest(opts = {}) {
     repo: opts.repo ?? null,
     env: opts.env ?? process.env,
     alwaysRunPassAfter: Boolean(opts.alwaysRunPassAfter ?? opts.always_run_pass_after),
+    bugFix: Boolean(opts.bugFix ?? opts.bug_fix),
     sandbox: opts.sandbox ?? 'none',
     roBinds: opts.roBinds ?? opts.ro_binds ?? [],
   });
@@ -327,6 +512,7 @@ export async function provePullRequest(opts = {}) {
 export function formatProofTerminal(r) {
   const list = a => a.slice(0, 8).map(p => displayText(p, 120)).join(', ') + (a.length > 8 ? ` +${a.length - 8}` : '') || 'none';
   return [r.markdown_receipt.split('\n')[0].replace(/\*\*|`/g, ''), `  Test files: ${list(r.test_files)}`, `  Implementation files: ${list(r.impl_files)}`,
+    ...(r.fail_before_kind === 'collection_or_symbol_missing' ? [`  Fail-before kind: ${r.fail_before_kind}`] : []),
     ...[['Fail-before', r.fail_before], ['Pass-after', r.pass_after]].flatMap(([n, s]) => (s ? [`  ${n}:`, ...s.excerpt.split('\n')
       .map(l => `    | ${l}`)] : []))].join('\n');
 }

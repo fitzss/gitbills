@@ -93,8 +93,9 @@ class ProveTest(unittest.TestCase):
         r = self.prove(d)
         self.assertEqual((r['protocol'], r['verdict'], r['exit_code']), (PROOF_PROTOCOL, 'proven', 0))
         self.assertEqual(list(r), ['protocol', 'verdict', 'exit_code', 'base_ref', 'base_sha', 'merge_base_sha', 'head_sha', 'diff_sha256',
-                                   'repo', 'test_command', 'test_files', 'impl_files', 'fail_before', 'pass_after', 'preflight',
+                                   'repo', 'test_command', 'test_files', 'impl_files', 'fail_before', 'fail_before_kind', 'pass_after', 'preflight',
                                    'sandbox_mode', 'markdown_receipt'])
+        self.assertEqual(r['fail_before_kind'], 'behavior_or_assertion')
         self.assertEqual(r['sandbox_mode'], 'worktree')
         self.assertEqual((r['base_sha'], r['head_sha']), (git('rev-parse', 'main'), head))
         self.assertNotEqual(r['merge_base_sha'], r['base_sha'])

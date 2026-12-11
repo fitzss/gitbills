@@ -61,7 +61,8 @@ test('a genuine fix: fails on the merge base, passes merged onto the moved base;
   assert.equal(r.verdict, 'proven');
   assert.equal(r.exit_code, 0);
   assert.deepEqual(Object.keys(r), ['protocol', 'verdict', 'exit_code', 'base_ref', 'base_sha', 'merge_base_sha', 'head_sha', 'diff_sha256',
-    'repo', 'test_command', 'test_files', 'impl_files', 'fail_before', 'pass_after', 'preflight', 'sandbox_mode', 'markdown_receipt']);
+    'repo', 'test_command', 'test_files', 'impl_files', 'fail_before', 'fail_before_kind', 'pass_after', 'preflight', 'sandbox_mode', 'markdown_receipt']);
+  assert.equal(r.fail_before_kind, 'behavior_or_assertion');
   assert.equal(r.sandbox_mode, 'worktree');
   assert.equal(r.base_sha, git('rev-parse', 'main'));
   assert.equal(r.head_sha, head);

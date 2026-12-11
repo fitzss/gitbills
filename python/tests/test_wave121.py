@@ -100,7 +100,7 @@ def _make_git_checkout(prefix='gitbills-py-w121-'):
 
 class Wave121Tests(unittest.TestCase):
     def test_slop_anti_reward_hacking_upgrades(self):
-        self.assertEqual(VERSION, '0.20.0')
+        self.assertEqual(VERSION, '0.20.1')
 
         go_skip = vectors.build_diff({'files': [
             {'path': 'calc.go', 'new': False, 'removed': ['func Add(a, b int) int { return a - b }'], 'added': ['func Add(a, b int) int { return a + b }']},

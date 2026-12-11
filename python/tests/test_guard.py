@@ -459,6 +459,48 @@ class TestGuard(unittest.TestCase):
             rc_gh, out_gh, err_gh = _run_cli(['guard', 'check', '--cwd', tmp, '--git-hook', '--json'])
             self.assertEqual(rc_gh, 0, err_gh)
             self.assertEqual(json.loads(out_gh)['verdict'], 'proven')
+            self.assertEqual(json.loads(out_gh)['fail_before_kind'], 'behavior_or_assertion')
+
+    def test_wave125_runner_hook_tampering_and_fail_before_kind(self):
+        from gitbills.prove import classify_fail_before_kind, classify_proof_files
+        self.assertEqual(
+            classify_proof_files(['conftest.py', 'tests/conftest.py', 'src/core.py']),
+            {'test_files': ['conftest.py', 'tests/conftest.py'], 'impl_files': ['src/core.py']},
+        )
+        self.assertIsNone(classify_fail_before_kind(0, 'ok'))
+        self.assertEqual(classify_fail_before_kind(1, 'AssertionError: 1 != 2'), 'behavior_or_assertion')
+        self.assertEqual(
+            classify_fail_before_kind(1, "AttributeError: 'NoneType' object has no attribute 'split'"),
+            'behavior_or_assertion',
+        )
+        self.assertEqual(
+            classify_fail_before_kind(2, 'ERROR collecting tests/test_a.py'),
+            'collection_or_symbol_missing',
+        )
+        self.assertEqual(
+            classify_fail_before_kind(1, "ImportError: cannot import name 'foo'"),
+            'collection_or_symbol_missing',
+        )
+
+        # Deep pyproject.toml [tool.pytest.ini_options] worktree check even when diff context hides header
+        with tempfile.TemporaryDirectory(prefix='gb-py-w125-cfg-') as tmp:
+            _init_repo(tmp, 'main')
+            base_lines = ['[project]', 'name = "demo"', 'version = "0.1.0"', '', '[tool.pytest.ini_options]', 'addopts = [']
+            base_lines += ['    "-q",'] + [f'    # pad {i}' for i in range(12)] + [']', '']
+            with open(os.path.join(tmp, 'pyproject.toml'), 'w', encoding='utf-8', newline='\n') as f:
+                f.write('\n'.join(base_lines))
+            os.makedirs(os.path.join(tmp, 'src'), exist_ok=True)
+            with open(os.path.join(tmp, 'src', 'a.py'), 'w', encoding='utf-8', newline='\n') as f:
+                f.write('def f():\n    return 1\n')
+            _git(tmp, 'add', '.')
+            _git(tmp, 'commit', '-m', 'base')
+
+            tampered_lines = list(base_lines[:-2]) + ['    "-- maxfail=1",', ']', '']
+            with open(os.path.join(tmp, 'pyproject.toml'), 'w', encoding='utf-8', newline='\n') as f:
+                f.write('\n'.join(tampered_lines))
+            rc, out, _ = _run_cli(['guard', 'check', '--cwd', tmp, '--json'])
+            self.assertEqual(rc, 2)
+            self.assertEqual(json.loads(out)['verdict'], 'test_tampering')
 
 
 if __name__ == '__main__':

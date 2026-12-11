@@ -1,5 +1,3 @@
-// Live credit, circulating signed GitBills, closed par set-off loops, Acceptance House underwriting (22% circuit breaker),
-// and Proof-of-Work reserve locks from gitbills.com. Python twin: python/gitbills/credit.py.
 import {DEFAULT_ORIGIN, cleanOrigin} from './preflight.js';
 import {BREAKER, requestJson} from './remote.js';
 import {displayText, fail} from './text.js';

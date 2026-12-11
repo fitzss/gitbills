@@ -1,4 +1,3 @@
-// Git hook installer, uninstaller and status (python/gitbills/hook.py is its twin).
 import fs from 'node:fs';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
@@ -20,7 +19,6 @@ function cleanHookType(hook) {
   return fail('invalid_options', '--hook must be pre-push or pre-commit');
 }
 
-/** The POSIX shell hook script (# gitbills-managed-hook/1) for pre-push or pre-commit. */
 export function renderHookScript(hook = 'pre-push') {
   const kind = cleanHookType(hook);
   const bin = 'gitbills';
@@ -77,7 +75,6 @@ function checkNoLinkBetween(top, target, label) {
   }
 }
 
-/** Resolve the git hooks directory via `git rev-parse --git-path hooks` without running hooks, refusing symlinks/junctions. */
 export function resolveHooksDir({cwd = process.cwd(), env = process.env} = {}) {
   const workDir = path.resolve(cwd);
   let workSt;

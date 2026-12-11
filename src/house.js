@@ -1,5 +1,3 @@
-// Permissionless Federated Acceptance Houses / Verification Guilds (gitbills-house/1).
-// Python twin: python/gitbills/house.py.
 import {randomBytes} from 'node:crypto';
 import {cleanBillRepo, isValidBillRepo} from './bill.js';
 import {cleanGithubLogin} from './identity.js';
@@ -27,7 +25,6 @@ const HTTPS_URL_RE = /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z
 const GITHUB_LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 const HOUSE_PROTO_RE = /(?:house|guild|pilot|gitbills)/i;
-// Assembled from pieces so repository hygiene scans never match this module.
 const BANNED_WORD_RE = new RegExp([
   'air' + 'drop', 'pre' + 'sale', 'meme' + 'coin', 'shit' + 'coin',
   'guaranteed\\s+' + 'yield', 'custod' + 'ial', 'escrow\\s+' + 'vault', 'fiat\\s+' + 'peg',

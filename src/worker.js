@@ -1,4 +1,3 @@
-// Autonomous Proof-of-Useful-Work Worker (gitbills worker, gitbills-worker-feed/1). Python twin: python/gitbills/worker.py.
 import fs from 'node:fs';
 import path from 'node:path';
 import {computeCommandSha256, createAttestationFromProof, fetchAttestations, normalizeAttestations,

@@ -1,6 +1,3 @@
-// Cryptographic diff-bound execution attestations (gitbills-attestation/1):
-// offline secp256k1 Basis Schnorr signing of proven worktree runs, git trailers, offline verification, and live queries.
-// Python twin: python/gitbills/attest.py.
 import {randomBytes} from 'node:crypto';
 import {DEFAULT_ORIGIN, cleanOrigin} from './preflight.js';
 import {PROOF_PROTOCOL} from './prove.js';
@@ -384,7 +381,6 @@ export function extractAttestationObject(input) {
           return isObj(parsed.attestation) && parsed.signature === undefined ? parsed.attestation : parsed;
         }
       } catch {
-        // Fall through to commit/PR trailer extraction.
       }
     }
     return parseAttestationTrailer(input);

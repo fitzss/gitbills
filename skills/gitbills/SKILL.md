@@ -1,6 +1,6 @@
 ---
 name: gitbills
-version: 0.20.0
+version: 0.20.1
 description: "Run offline PR security/slop/AGENTS.md preflight before gh pr create, inspect maintainer PR queues via GitBills URL swap, and earn or co-sign Scout Aval standing."
 tags: [github, pull-requests, security, code-review, agents-md, standing]
 homepage: https://gitbills.com
@@ -22,14 +22,14 @@ or co-sign a newcomer commit (`gitbills vouch --scout`).
 
 ## Connect (zero install) or local CLI
 
-Python runs this release from PyPI (`gitbills==0.20.0`); Node runs its tag from GitHub (or `gitbills@0.20.0` on npm).
+Python runs this release from PyPI (`gitbills==0.20.1`); Node runs its tag from GitHub (or `gitbills@0.20.1` on npm).
 On ClawHub, only `@fitzss/gitbills` comes from this project.
 
-- Bootstrap any repo's anti-tautology CI gate: `uvx --from gitbills==0.20.0 gitbills init` writes only
+- Bootstrap any repo's anti-tautology CI gate: `uvx --from gitbills==0.20.1 gitbills init` writes only
   `.github/workflows/anti-tautology.yml` by default (pass `--mcp`, `--agents-md`, `--pr-template`, or `--all` for
   optional `.mcp.json` / `.vscode/mcp.json`, `AGENTS.md`, and PR template).
 - Local stdio MCP clients (Claude Code, Claude Desktop, Cursor, Windsurf, Codex):
-  `uvx --from gitbills==0.20.0 gitbills mcp` serves **5 core tools** by default (`gitbills_preflight` offline,
+  `uvx --from gitbills==0.20.1 gitbills mcp` serves **5 core tools** by default (`gitbills_preflight` offline,
   `gitbills_triage`, `gitbills_standing`, `gitbills_list_bounties`, and `gitbills_prove`). Pass `--toolset full` (or
   `GITBILLS_MCP_TOOLSET=full`) to expose all 27 tools in `tools/list`; `tools/call` always accepts all 27 tools
   (docs/mcp.md).
@@ -46,8 +46,8 @@ On ClawHub, only `@fitzss/gitbills` comes from this project.
   ```
   Skill install: `hermes skills install fitzss/gitbills`. OpenClaw: `clawhub install @fitzss/gitbills`, or add this SKILL.md
   from github.com/fitzss/gitbills.
-- Python 3.10+: `uvx --from gitbills==0.20.0 gitbills --help`
-- Node 18+: `npx --yes github:fitzss/gitbills#v0.20.0 --help` (or `npx --yes gitbills@0.20.0 --help`)
+- Python 3.10+: `uvx --from gitbills==0.20.1 gitbills --help`
+- Node 18+: `npx --yes github:fitzss/gitbills#v0.20.1 --help` (or `npx --yes gitbills@0.20.1 --help`)
 - Cursor, Windsurf and Claude Code: add the rule `gitbills preflight --claude-rule` prints to your agent instructions
   (Claude Code can also block opening a pull request with `integrations/claude-code/pre-pr-hook.mjs`).
 
@@ -57,14 +57,14 @@ On ClawHub, only `@fitzss/gitbills` comes from this project.
    under `## Pull requests from agents` (or `Agent pull requests`, `GitBills`, `GitBills policy`): file and line caps,
    required tests, protected paths, issue links, disclosure.
    Under `agents: maintainers_only`, only maintainers open agent pull requests: unless your user is one, stop and say so.
-2. Run `npx --yes github:fitzss/gitbills#v0.20.0 preflight --markdown` from the repository root on your branch. Add
+2. Run `npx --yes github:fitzss/gitbills#v0.20.1 preflight --markdown` from the repository root on your branch. Add
    `--base origin/main` (or `upstream/main` in a fork) when you know the base branch, and `--title "..." --body-file pr.md`
    with your PR text.
    - Exit 0 (`ready` or `review_recommended`): go ahead; explain any remaining finding in the PR body.
    - Exit 1 (`blocked_security`, `blocked_slop` or `blocked_policy`): fix every finding it lists (including any `^G`
      `0x07` control-char artifact), then run it again.
    - Exit 2: it could not check (bad input, or no base it can trust): fix that, pass `--base`, and run it again.
-3. Prove the regression test: `npx --yes github:fitzss/gitbills#v0.20.0 prove --base origin/main`
+3. Prove the regression test: `npx --yes github:fitzss/gitbills#v0.20.1 prove --base origin/main`
    (auto-detects the test runner, or pass argv such as `-- pytest -q tests/test_x.py` or `-- node --test test/x.test.js`;
    or run `gitbills prove-patch --repo OWNER/REPO` for a pre-PR remote sandbox proof). In a temporary worktree, the
    change's test files alone must fail on the merge base and the change merged onto the base must pass.

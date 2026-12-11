@@ -1,4 +1,3 @@
-// The gitbills CLI: main(argv, io) returns the exit code (0 done, 1 blocked or remote failure, 2 bad usage).
 import fs from 'node:fs';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
@@ -371,7 +370,6 @@ async function cmdPreflight(args, ctx) {
     diff = readInput(opts['--diff'], ctx, MAX_DIFF_BYTES, '--diff');
     label = opts['--diff'] === '-' ? 'standard input' : displayText(opts['--diff'], 200);
   } else {
-    // git mode: the policy is AGENTS.md as the base commit holds it, never the change's own copy.
     const r = collectGitDiff({cwd: workDir, base: opts['--base'] ?? null, env: ctx.env, maxBytes: MAX_DIFF_BYTES,
       policy: !opts['--no-policy'] && file === null});
     if (r.error) { ctx.err(`gitbills preflight: ${r.error}`); return 2; }
@@ -499,7 +497,6 @@ async function cmdReceipt(args, ctx) {
 }
 
 const GH_ENV = {GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1', GH_PAGER: 'cat'};
-/** Run a program without a shell: {ok, stdout}. The body travels on stdin, never through argv or a shell. */
 function defaultRun(file, args, {cwd, env, input = null} = {}) {
   try {
     const stdout = execFileSync(file, args, {cwd, env: {...env, ...GH_ENV}, input: input ?? '', shell: false,
@@ -561,7 +558,6 @@ async function cmdSelfVouch(args, ctx) {
   return 0;
 }
 
-
 async function cmdPostBounty(args, ctx) {
   const {opts, pos} = parseArgs(args, {values: ['--credits', '--cmd', '--ecosystem', '--handle', '--origin'], bools: ['--json']});
   if (opts['--help']) { ctx.out(HELP['post-bounty']); return 0; }
@@ -585,7 +581,6 @@ async function cmdPostBounty(args, ctx) {
   ctx.out(opts['--json'] ? asciiJson(res) : formatPostedBountyTerminal(res));
   return 0;
 }
-
 
 async function cmdInit(args, ctx) {
   const {opts, pos} = parseArgs(args, {

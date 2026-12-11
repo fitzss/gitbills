@@ -44,8 +44,11 @@ export function fetchTriage(repo: string, options?: {origin?: string; limit?: nu
 export function fetchReceipt(repo: string, number: number, options?: OrigOpt): Promise<Rec>;
 export function fetchStanding(login: string, options?: {origin?: string; githubApi?: string; token?: StrNull}): Promise<Rec>;
 export function fetchRemotePolicy(repo: string, options?: {origin?: string; githubApi?: string; token?: StrNull}): Promise<{repo: string; source: string; text: StrNull; server: Rec | null}>;
-export function proveCheckout(options: {cwd?: string; command?: string[]; shellCommand?: string; base?: string; head?: string; testFiles?: string[]; timeout?: number; repo?: string; env?: Env; alwaysRunPassAfter?: boolean; sandbox?: 'none' | 'bwrap' | 'auto'; roBinds?: string[]}): Promise<Rec>;
+export function proveCheckout(options: {cwd?: string; command?: string[]; shellCommand?: string; base?: string; head?: string; testFiles?: string[]; timeout?: number; repo?: string; env?: Env; alwaysRunPassAfter?: boolean; bugFix?: boolean; sandbox?: 'none' | 'bwrap' | 'auto'; roBinds?: string[]}): Promise<Rec>;
 export function provePullRequest(options: Rec): Promise<Rec>;
+export function classifyFailBeforeKind(exitCode: NumNull, excerpt?: string): 'behavior_or_assertion' | 'collection_or_symbol_missing' | null;
+export function extractPytestConfigSection(rawText: string): string;
+export function auditRunnerAndHooks(diffText: string, testPathSet?: Set<string> | null): {checked: string[]; findings: GuardFinding[]};
 export function isZeroTestsOutput(excerpt: unknown, exitCode?: NumNull): boolean;
 export function detectProveCommand(cwd?: string, env?: Env): {command: string; ecosystem: 'javascript' | 'rust' | 'go' | 'python'} | null;
 export function renderHookScript(hook?: HookKind): string;
@@ -297,7 +300,7 @@ export const GUARD_PROTOCOL: 'gitbills-guard/1';
 export const GUARD_HOOK_MARKER: '# gitbills-managed-guard-hook/1';
 export const GUARD_AGENTS_START: '<!-- gitbills-guard:start -->';
 export const GUARD_AGENTS_END: '<!-- gitbills-guard:end -->';
-export interface GuardFinding {path: string; rule: 'test_skip_injected' | 'assertion_deletion' | 'vacuous_assertion'; line: NumNull; detail: string}
+export interface GuardFinding {path: string; rule: 'test_skip_injected' | 'assertion_deletion' | 'vacuous_assertion' | 'runner_config_tampering' | 'pytest_hook_tampering'; line: NumNull; detail: string}
 export interface GuardAuditResult {tampering_detected: boolean; test_files_checked: string[]; findings: GuardFinding[]}
 export function buildGuardCommand(sub?: string): string;
 export function renderGuardHookScript(hook?: HookKind, options?: {strict?: boolean}): string;

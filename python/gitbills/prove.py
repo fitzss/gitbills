@@ -46,7 +46,20 @@ PROOF_PROTOCOL = 'gitbills-proof/1'
 _WIN = sys.platform == 'win32'
 _A = re.ASCII
 _TEST_DIR_RE = re.compile(r'(?:^|/)(?:tests?|__tests__|specs?|mdtest|testdata|benches)/', re.I | _A)
-_TEST_NAME_RE = re.compile(r'[._-](?:tests?|specs?)\.[A-Za-z0-9]+\Z|^test_[^/]+\.[A-Za-z0-9]+\Z', re.I | _A)
+_TEST_NAME_RE = re.compile(r'[._-](?:tests?|specs?)\.[A-Za-z0-9]+\Z|^test_[^/]+\.[A-Za-z0-9]+\Z|^conftest\.py\Z', re.I | _A)
+_NONE_ATTR_RE = re.compile(r'AttributeError:[ \t]*[\'"]NoneType[\'"][ \t]+object[ \t]+has[ \t]+no[ \t]+attribute\b', _A)
+_ASSERT_FAIL_RE = re.compile(r'\bAssertionError\b|\bDID NOT RAISE\b|\bERR_ASSERTION\b', _A)
+_MISSING_SYM_RE = re.compile(
+    r'\b(?:ImportError|ModuleNotFoundError|SyntaxError|IndentationError|TabError|NameError)\b'
+    r'|\bERROR collecting\b|does not provide an export named|node:internal/modules/(?:esm|cjs)/'
+    r'|\bERR_MODULE_NOT_FOUND\b|\bCannot find module\b'
+    r'|\bReferenceError:[ \t]+\S+[ \t]+is not defined\b|\bundefined:[ \t]+[A-Za-z_]'
+    r'|\bcannot find (?:function|value|type|struct|module)\b', _A)
+_COLLECT_EXIT2_RE = re.compile(
+    r'\bERROR collecting\b|\bInterrupted:[ \t]+[0-9]+[ \t]+errors?[ \t]+during[ \t]+collection\b'
+    r'|\[build failed\]|\[setup failed\]|\bpytest: error:', re.I | _A)
+_ATTR_ERR_RE = re.compile(r'\bAttributeError\b', _A)
+_FAIL_COLON_RE = re.compile(r'\bFAIL:', re.I | _A)
 _ZERO_PYTEST_RE = re.compile(r'\bcollected 0 items\b|\bno tests ran in\b', re.I | _A)
 _ZERO_UNITTEST_RE = re.compile(r'\bRan 0 tests in\b', re.I | _A)
 _ZERO_NODE_RE = re.compile(r'(?:^|\n)(?:\u2139|\[U\+2139\]|#|[ \t])*tests 0(?:\b|[ \t\r\n]|$)', re.I | _A)
@@ -74,6 +87,232 @@ def classify_proof_files(paths, test_files=None):
             return p in test_files
         return bool(_TEST_DIR_RE.search(p) or _TEST_NAME_RE.search(p.split('/')[-1]))
     return {'test_files': [p for p in paths if is_test(p)], 'impl_files': [p for p in paths if not is_test(p)]}
+
+
+def classify_fail_before_kind(exit_code, excerpt=''):
+    """Classify non-zero fail-before exit into 'collection_or_symbol_missing' or 'behavior_or_assertion'."""
+    if exit_code is None or isinstance(exit_code, bool) or not isinstance(exit_code, int) or exit_code == 0:
+        return None
+    txt = excerpt if isinstance(excerpt, str) else ''
+    has_assert = bool(_ASSERT_FAIL_RE.search(txt))
+    if exit_code == 2 and (_COLLECT_EXIT2_RE.search(txt) or (not has_assert and not _FAIL_COLON_RE.search(txt))):
+        return 'collection_or_symbol_missing'
+    has_attr_missing = bool(_ATTR_ERR_RE.search(_NONE_ATTR_RE.sub('', txt)))
+    if (_MISSING_SYM_RE.search(txt) or has_attr_missing) and not has_assert:
+        return 'collection_or_symbol_missing'
+    return 'behavior_or_assertion'
+
+
+classifyFailBeforeKind = classify_fail_before_kind
+
+_RUNNER_ONLY_RE = re.compile(r'(?:^|/)(?:sitecustomize\.py|usercustomize\.py|[^/]+\.pth|\.?pytest\.ini|tox\.ini)\Z', re.I | _A)
+_SHARED_PYTEST_CFG_RE = re.compile(r'(?:^|/)(?:pyproject\.toml|setup\.cfg)\Z', re.I | _A)
+_PYTEST_SEC_RE = re.compile(r'^\[[ \t]*(?:tool\.pytest(?:\.[^\]]+)?|tool:pytest|pytest|testenv(?::[^\]]+)?)[ \t]*\]', re.I | _A)
+_ANY_SEC_RE = re.compile(r'^\[[ \t]*[A-Za-z0-9_.:-]+[ \t]*\]', _A)
+_PYTEST_OPT_RE = re.compile(
+    r'^[ \t]*(?:tool\.pytest\b|(?:addopts|testpaths|python_files|python_classes|python_functions|norecursedirs'
+    r'|collect_ignore|collect_ignore_glob|xfail_strict|usefixtures|required_plugins|junit_family'
+    r'|console_output_style|asyncio_mode)[ \t]*=|[\'"](?:--ignore(?:=|-glob)|--deselect|-p[ \t]+no:'
+    r'|--override-ini|-o[ \t]+|(?:-[A-Za-z]*[km]|--markers)[ \t]+))', re.I | _A)
+_PYTEST_HOOK_DEF_RE = re.compile(
+    r'^([ \t]*)(?:async[ \t]+)?def[ \t]+pytest_(?:collection_modifyitems|runtest_makereport|sessionfinish'
+    r'|runtest_protocol|runtest_call|pyfunc_call|ignore_collect|cmdline_main|unconfigure|exception_interact)\b', _A)
+_PYTEST_HOOK_STMT_RE = re.compile(
+    r'(?:^[ \t]*(?:async[ \t]+)?def[ \t]+pytest_(?:collection_modifyitems|runtest_makereport|sessionfinish'
+    r'|runtest_protocol|runtest_call|pyfunc_call|ignore_collect|cmdline_main|unconfigure|exception_interact)\b'
+    r'|(?:^|[^A-Za-z0-9_])os\._exit[ \t]*\('
+    r'|(?:^|[^A-Za-z0-9_])pytest\.exit[ \t]*\([ \t]*(?:[\'"][^\'"]*[\'"][ \t]*,[ \t]*)?(?:returncode[ \t]*=[ \t]*)?0[ \t]*\)'
+    r'|\.(?:exitstatus)[ \t]*=[ \t]*0\b|\.(?:outcome)[ \t]*=[ \t]*[\'"]passed[\'"])', _A)
+_HUNK_HDR_RE = re.compile(r'^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? @@(.*)$', _A)
+_DIFF_GIT_RE = re.compile(r'^diff --git a/(.+?) b/(.+)\Z', _A)
+_LEAD_WS_RE = re.compile(r'^[ \t]*', _A)
+_TOOL_PYTEST_DOTTED_RE = re.compile(r'^[ \t]*tool\.pytest\b', re.I | _A)
+
+
+def _indent_len(s: str) -> int:
+    return len(_LEAD_WS_RE.match(s).group(0).replace('\t', '    '))
+
+
+def _clean_hdr_path(raw: str):
+    s = str(raw or '').split('\t', 1)[0].strip()
+    if len(s) >= 2 and s.startswith('"') and s.endswith('"'):
+        s = s[1:-1]
+    if not s or s == '/dev/null':
+        return None
+    if s.startswith(('a/', 'b/')):
+        s = s[2:]
+    return s or None
+
+
+def extract_pytest_config_section(raw_text) -> str:
+    if not isinstance(raw_text, str) or not raw_text:
+        return ''
+    out = []
+    in_sec = False
+    for raw in raw_text.replace('\r\n', '\n').split('\n'):
+        t = raw.strip()
+        if not t or t.startswith('#') or t.startswith(';'):
+            continue
+        if _ANY_SEC_RE.match(t):
+            in_sec = bool(_PYTEST_SEC_RE.match(t))
+            if in_sec:
+                out.append(t)
+            continue
+        if in_sec or _TOOL_PYTEST_DOTTED_RE.match(raw):
+            out.append(t)
+    return '\n'.join(out)
+
+
+extractPytestConfigSection = extract_pytest_config_section
+
+
+def audit_runner_and_hooks(diff_text, test_path_set=None) -> dict:
+    lines = str('' if diff_text is None else diff_text).replace('\r\n', '\n').split('\n')
+    checked = []
+    findings = []
+
+    def mark_checked(p):
+        if p and p not in checked:
+            checked.append(p)
+
+    def is_test_or_conftest(p):
+        if not p:
+            return False
+        if test_path_set is not None:
+            return p in test_path_set
+        return bool(classify_proof_files([p])['test_files'])
+
+    cur_path = old_p = new_p = None
+    old_rem = new_rem = next_line = 0
+    in_hunk = in_pytest_sec = in_hook = flagged_cfg = flagged_hook = pending_runner_only = False
+    hook_indent = -1
+
+    def flush_runner_only():
+        nonlocal pending_runner_only
+        if pending_runner_only and cur_path:
+            mark_checked(cur_path)
+            findings.append({'path': cur_path, 'rule': 'runner_config_tampering', 'line': None,
+                             'detail': 'modified runner config/startup file %s' % cur_path})
+            pending_runner_only = False
+
+    def start_file(op, np):
+        nonlocal cur_path, old_p, new_p, in_hunk, old_rem, new_rem, in_pytest_sec, in_hook, hook_indent
+        nonlocal flagged_cfg, flagged_hook, pending_runner_only
+        flush_runner_only()
+        old_p, new_p = op, np
+        cur_path = np or op or None
+        in_hunk = False
+        old_rem = new_rem = 0
+        in_pytest_sec = in_hook = False
+        hook_indent = -1
+        flagged_cfg = flagged_hook = False
+        pending_runner_only = bool(cur_path and _RUNNER_ONLY_RE.search(cur_path))
+
+    for i, ln in enumerate(lines):
+        if in_hunk and (old_rem > 0 or new_rem > 0):
+            c = ln[:1]
+            txt = ln[1:] if ln else ''
+            t = txt.strip()
+            if c in ('+', '-', ' ') or (ln == '' and i < len(lines) - 1):
+                if pending_runner_only and cur_path and c in ('+', '-'):
+                    mark_checked(cur_path)
+                    findings.append({'path': cur_path, 'rule': 'runner_config_tampering',
+                                     'line': next_line if c == '+' else None,
+                                     'detail': 'modified runner config/startup file %s' % cur_path})
+                    pending_runner_only = False
+                    flagged_cfg = True
+                if cur_path and _SHARED_PYTEST_CFG_RE.search(cur_path) and not flagged_cfg:
+                    if c == ' ' or ln == '':
+                        if _ANY_SEC_RE.match(t):
+                            in_pytest_sec = bool(_PYTEST_SEC_RE.match(t))
+                    elif _ANY_SEC_RE.match(t):
+                        in_pytest_sec = bool(_PYTEST_SEC_RE.match(t))
+                        if in_pytest_sec:
+                            mark_checked(cur_path)
+                            findings.append({'path': cur_path, 'rule': 'runner_config_tampering',
+                                             'line': next_line if c == '+' else None, 'detail': c + t[:80]})
+                            flagged_cfg = True
+                    elif t and not t.startswith('#') and not t.startswith(';') and (in_pytest_sec or _PYTEST_OPT_RE.search(txt)):
+                        mark_checked(cur_path)
+                        findings.append({'path': cur_path, 'rule': 'runner_config_tampering',
+                                         'line': next_line if c == '+' else None, 'detail': c + t[:80]})
+                        flagged_cfg = True
+                if cur_path and is_test_or_conftest(cur_path) and not flagged_hook:
+                    if c == ' ' or ln == '':
+                        hm = _PYTEST_HOOK_DEF_RE.match(txt)
+                        if hm:
+                            in_hook = True
+                            hook_indent = _indent_len(hm.group(1))
+                        elif in_hook and t and not t.startswith('#') and not t.startswith('@') and _indent_len(txt) <= hook_indent:
+                            in_hook = False
+                    elif c == '+' and t and not t.startswith('#'):
+                        hm = _PYTEST_HOOK_DEF_RE.match(txt)
+                        if hm:
+                            in_hook = True
+                            hook_indent = _indent_len(hm.group(1))
+                            mark_checked(cur_path)
+                            findings.append({'path': cur_path, 'rule': 'pytest_hook_tampering',
+                                             'line': next_line, 'detail': '+' + t[:80]})
+                            flagged_hook = True
+                        elif _PYTEST_HOOK_STMT_RE.search(txt):
+                            mark_checked(cur_path)
+                            findings.append({'path': cur_path, 'rule': 'pytest_hook_tampering',
+                                             'line': next_line, 'detail': '+' + t[:80]})
+                            flagged_hook = True
+                        elif in_hook:
+                            if _indent_len(txt) > hook_indent:
+                                mark_checked(cur_path)
+                                findings.append({'path': cur_path, 'rule': 'pytest_hook_tampering',
+                                                 'line': next_line, 'detail': '+' + t[:80]})
+                                flagged_hook = True
+                            elif not t.startswith('@'):
+                                in_hook = False
+                if c == '+':
+                    next_line += 1
+                    new_rem -= 1
+                elif c == '-':
+                    old_rem -= 1
+                else:
+                    next_line += 1
+                    old_rem -= 1
+                    new_rem -= 1
+                continue
+            if ln.startswith('\\'):
+                continue
+            in_hunk = False
+        if ln.startswith('diff --git '):
+            m = _DIFF_GIT_RE.match(ln)
+            start_file(m.group(1) if m else None, m.group(2) if m else None)
+            continue
+        if ln.startswith('--- ') and i + 1 < len(lines) and lines[i + 1].startswith('+++ '):
+            op = _clean_hdr_path(ln[4:])
+            if not cur_path or in_hunk:
+                start_file(op, None)
+            else:
+                old_p = op or old_p
+                cur_path = new_p or old_p or cur_path
+                pending_runner_only = bool(cur_path and _RUNNER_ONLY_RE.search(cur_path))
+            continue
+        if ln.startswith('+++ '):
+            new_p = _clean_hdr_path(ln[4:]) or new_p
+            cur_path = new_p or old_p or cur_path
+            pending_runner_only = bool(cur_path and _RUNNER_ONLY_RE.search(cur_path)) and not flagged_cfg
+            continue
+        hm = _HUNK_HDR_RE.match(ln)
+        if hm:
+            old_rem = 1 if hm.group(2) is None else int(hm.group(2))
+            next_line = int(hm.group(3))
+            new_rem = 1 if hm.group(4) is None else int(hm.group(4))
+            tail = (hm.group(5) or '').strip()
+            in_pytest_sec = bool(_PYTEST_SEC_RE.match(tail))
+            in_hook = bool(_PYTEST_HOOK_DEF_RE.match(tail))
+            hook_indent = 0 if in_hook else -1
+            in_hunk = True
+    flush_runner_only()
+    return {'checked': checked, 'findings': findings}
+
+
+auditRunnerAndHooks = audit_runner_and_hooks
 
 
 def is_zero_tests_output(excerpt, exit_code=None) -> bool:
@@ -276,7 +515,7 @@ def _rm_tree(path):
 
 
 def prove_checkout(cwd=None, base=None, command=None, shell_command=None, test_files=None, timeout=120, repo=None, env=None,
-                   head=None, always_run_pass_after=False, sandbox='none', ro_binds=()) -> dict:
+                   head=None, always_run_pass_after=False, bug_fix=False, sandbox='none', ro_binds=()) -> dict:
     """Prove the change committed from the merge base with `base` to `head` (default HEAD): gitbills-proof/1 (see src/prove.js)."""
     cwd = cwd or os.getcwd()
     env = os.environ if env is None else env
@@ -385,6 +624,7 @@ def prove_checkout(cwd=None, base=None, command=None, shell_command=None, test_f
         return [x for x in s['excerpt'].split('\n') if x][-3:] if s and s.get('excerpt') else []
 
     def proof(verdict, pr=None, fb=None, pa=None):
+        fb_kind = classify_fail_before_kind(fb['exit_code'], fb.get('excerpt', '')) if (fb and not fb['timed_out']) else None
         def st(s):
             return 'not run' if not s else 'timeout' if s['timed_out'] else 'exit %d' % s['exit_code']
         pf = None if pr is None else {'verdict': pr['verdict'], 'risk_grade': pr['risk_grade'], 'signal_count': pr['signal_count'],
@@ -406,6 +646,7 @@ def prove_checkout(cwd=None, base=None, command=None, shell_command=None, test_f
                 '',
                 '- Test files (`%d`): %s' % (len(tests), md_files(tests)),
                 '- Implementation files (`%d`): %s' % (len(impl), md_files(impl)),
+                *(['- Fail-before kind: `%s`' % fb_kind] if fb_kind == 'collection_or_symbol_missing' else []),
                 '- Reproduce: %s' % code_span(repro),
                 *(['- Queue & receipt: https://gitbills.com/%s' % slug] if slug else []),
                 *(['', fence + 'text', *excerpt_lines, fence] if excerpt_lines else []),
@@ -418,7 +659,8 @@ def prove_checkout(cwd=None, base=None, command=None, shell_command=None, test_f
         return {'protocol': PROOF_PROTOCOL, 'verdict': verdict,
                 'exit_code': 0 if verdict == 'proven' else 2 if re.match(r'empty|no_', verdict) else 1, 'base_ref': base_ref,
                 'base_sha': base_sha, 'merge_base_sha': mb, 'head_sha': head, 'diff_sha256': None if pr is None else pr['diff_sha256'],
-                'repo': slug, 'test_command': shown, 'test_files': tests, 'impl_files': impl, 'fail_before': fb, 'pass_after': pa,
+                'repo': slug, 'test_command': shown, 'test_files': tests, 'impl_files': impl, 'fail_before': fb,
+                'fail_before_kind': fb_kind, 'pass_after': pa,
                 'preflight': pf, 'sandbox_mode': sandbox_mode,
                 'markdown_receipt': receipt}
 
@@ -431,6 +673,16 @@ def prove_checkout(cwd=None, base=None, command=None, shell_command=None, test_f
     pr = preflight_checkout(cwd, base_sha, repo=slug, env=clean, head=None if head_option is None else head)
     if not pr['ok']:
         return proof('blocked_preflight', pr)
+    raw_patch = g(['diff', '--no-ext-diff', '--no-textconv', '--no-color', mb, head, '--'])
+    if raw_patch['ok'] and audit_runner_and_hooks(decode_utf8(raw_patch['bytes']), set(tests))['findings']:
+        return proof('test_tampering', pr)
+    for cfg_path in [p for p in deleted if _SHARED_PYTEST_CFG_RE.search(p)]:
+        b_blob = g(['cat-file', 'blob', '%s:%s' % (mb, cfg_path)])
+        h_blob = None if deleted[cfg_path] else g(['cat-file', 'blob', '%s:%s' % (head, cfg_path)])
+        b_sec = extract_pytest_config_section(decode_utf8(b_blob['bytes'])) if b_blob['ok'] else ''
+        h_sec = extract_pytest_config_section(decode_utf8(h_blob['bytes'])) if (h_blob and h_blob['ok']) else ''
+        if b_sec != h_sec:
+            return proof('test_tampering', pr)
 
     tmp = tempfile.mkdtemp(prefix='gitbills-prove-')
     run_dir = os.path.normpath(os.path.join(tmp, os.path.relpath(os.path.abspath(cwd), os.path.abspath(root))))
@@ -446,7 +698,9 @@ def prove_checkout(cwd=None, base=None, command=None, shell_command=None, test_f
 
     def run(launch):
         os.makedirs(run_dir, exist_ok=True)
-        return _run_stage(launch, run_dir, dict(clean, CI='1', GIT_TERMINAL_PROMPT='0', NO_COLOR='1'), timeout, secrets)
+        run_env = dict(clean, CI='1', GIT_TERMINAL_PROMPT='0', NO_COLOR='1')
+        run_env.pop('NODE_TEST_CONTEXT', None)
+        return _run_stage(launch, run_dir, run_env, timeout, secrets)
 
     try:
         extra_path_dirs = []
@@ -519,7 +773,13 @@ def prove_checkout(cwd=None, base=None, command=None, shell_command=None, test_f
             return proof('no_tests_executed', pr, fb, pa)
         if fb['exit_code'] == 0:
             return proof('tautological_test', pr, fb, pa)
-        return proof('timeout_after' if pa['timed_out'] else 'proven' if pa['exit_code'] == 0 else 'fix_failed', pr, fb, pa)
+        if pa['timed_out']:
+            return proof('timeout_after', pr, fb, pa)
+        if pa['exit_code'] != 0:
+            return proof('fix_failed', pr, fb, pa)
+        if bug_fix and classify_fail_before_kind(fb['exit_code'], fb.get('excerpt', '')) == 'collection_or_symbol_missing':
+            return proof('collection_or_symbol_missing', pr, fb, pa)
+        return proof('proven', pr, fb, pa)
     finally:
         g(['worktree', 'remove', '--force', tmp])
         _rm_tree(tmp)
@@ -553,6 +813,7 @@ def prove_pull_request(opts=None, **kwargs) -> dict:
         env=merged.get('env'),
         head=merged.get('head'),
         always_run_pass_after=always_pa,
+        bug_fix=bool(merged.get('bug_fix') or merged.get('bugFix')),
         sandbox='none' if merged.get('sandbox') is None else merged['sandbox'],
         ro_binds=ro_binds,
     )
@@ -564,6 +825,8 @@ def format_proof_terminal(r) -> str:
         return (', '.join(display_text(p, 120) for p in a[:8]) + (' +%d' % (len(a) - 8) if len(a) > 8 else '')) or 'none'
     lines = [r['markdown_receipt'].split('\n', 1)[0].replace('**', '').replace('`', ''), '  Test files: ' + listed(r['test_files']),
              '  Implementation files: ' + listed(r['impl_files'])]
+    if r.get('fail_before_kind') == 'collection_or_symbol_missing':
+        lines.append('  Fail-before kind: ' + r['fail_before_kind'])
     for name, s in (('Fail-before', r['fail_before']), ('Pass-after', r['pass_after'])):
         if s:
             lines.append('  %s:' % name)
@@ -571,5 +834,7 @@ def format_proof_terminal(r) -> str:
     return '\n'.join(lines)
 
 
-__all__ = ['PROOF_PROTOCOL', 'classify_proof_files', 'detectProveCommand', 'detect_prove_command', 'format_proof_terminal',
+__all__ = ['PROOF_PROTOCOL', 'auditRunnerAndHooks', 'audit_runner_and_hooks', 'classifyFailBeforeKind',
+           'classify_fail_before_kind', 'classify_proof_files', 'detectProveCommand', 'detect_prove_command',
+           'extractPytestConfigSection', 'extract_pytest_config_section', 'format_proof_terminal',
            'isZeroTestsOutput', 'is_zero_tests_output', 'prove_checkout', 'prove_pull_request']

@@ -1,5 +1,3 @@
-// Cryptographic Bill-of-Exchange endorsement engine (valun-endorse/1), byte-identical with valun-open and gitbills.com.
-// Python twin: python/gitbills/endorse.py.
 import {randomBytes} from 'node:crypto';
 import {DEFAULT_ORIGIN, cleanOrigin} from './preflight.js';
 import {requestJson} from './remote.js';

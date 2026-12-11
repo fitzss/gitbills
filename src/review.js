@@ -1,7 +1,3 @@
-// Independent Adversarial Peer Reviews (gitbills-review-request/1 & gitbills-review/1):
-// 12-line secp256k1 Basis Schnorr statements, deterministic local adversarial diff review,
-// canonical findings_sha256, REST helpers, and Suffolk multilateral clearing obligation emitters.
-// Python twin: python/gitbills/review.py.
 import {randomBytes} from 'node:crypto';
 import {ATTESTATION_RISK_GRADES} from './attest.js';
 import {cleanBillRepo, isValidBillRepo} from './bill.js';

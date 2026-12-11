@@ -1,5 +1,3 @@
-// Self-sovereign secp256k1 Basis Schnorr agent identity: storage (0700 dir, 0600 file, symlink refusal),
-// self-serve sandbox registration, signing and offline verification. Python twin: python/gitbills/identity.py.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

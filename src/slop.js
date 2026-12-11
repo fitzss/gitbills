@@ -115,7 +115,7 @@ export function isDocFile(p) {
 export function isTestFile(p) {
   const parts = low(p).split('/');
   if (parts.some(s => ['test', 'tests', '__tests__', 'spec', 'specs'].includes(s))) return true;
-  return /(?:_test\.|\.test\.|_spec\.|\.spec\.|^test_)/.test(parts.at(-1));
+  return /(?:_test\.|\.test\.|_spec\.|\.spec\.|^test_|^conftest\.py$)/.test(parts.at(-1));
 }
 function isLockFile(p) {
   const l = low(p);

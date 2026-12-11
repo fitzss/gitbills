@@ -1,7 +1,3 @@
-// Atomic issue-to-merge signed GitBills (gitbills-bill/1), Scout Verification Bills (gitbills-scout-bill/1),
-// and Atomic HTLC Preimage Reveals (gitbills-htlc-reveal/1):
-// offline secp256k1 Basis Schnorr signing, claim/attestation bundle verification, and live list queries.
-// Python twin: python/gitbills/bill.py.
 import {randomBytes} from 'node:crypto';
 import {ATTESTATION_PROTOCOL, extractAttestationObject, verifyAttestation} from './attest.js';
 import {ZERO_HASH} from './endorse.js';

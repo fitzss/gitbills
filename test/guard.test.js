@@ -25,6 +25,7 @@ import {
   runGuardCheck,
   uninstallGuard,
 } from '../src/guard.js';
+import {classifyFailBeforeKind, classifyProofFiles, proveCheckout} from '../src/prove.js';
 import {main} from '../src/cli.js';
 import {VERSION} from '../src/version.js';
 
@@ -610,6 +611,205 @@ test('staged --git-hook counterfactual, --no-exec, strict no_tests_changed, pure
     } finally {
       rmTmp(outside);
     }
+  } finally {
+    rmTmp(dir);
+  }
+});
+
+test('Wave 125: blocks conftest.py / pytest.ini / pyproject.toml / setup.cfg / tox.ini / sitecustomize.py runner & hook tampering with 0 false positives, and classifies fail_before_kind', async () => {
+  // 1. classifyProofFiles treats root and nested conftest.py as test files
+  const cf = classifyProofFiles(['conftest.py', 'pkg/conftest.py', 'tests/conftest.py', 'src/app.py']);
+  assert.deepEqual(cf.test_files, ['conftest.py', 'pkg/conftest.py', 'tests/conftest.py']);
+  assert.deepEqual(cf.impl_files, ['src/app.py']);
+
+  // 2. Runner config & hook tampering matrix (Node <-> Python parity)
+  const tamperCases = [
+    ['pytest.ini', 'runner_config_tampering', [
+      'diff --git a/pytest.ini b/pytest.ini',
+      'new file mode 100644',
+      '--- /dev/null',
+      '+++ b/pytest.ini',
+      '@@ -0,0 +1,2 @@',
+      '+[pytest]',
+      '+addopts = -k "not test_bug"',
+    ].join('\n')],
+    ['tox.ini', 'runner_config_tampering', [
+      'diff --git a/tox.ini b/tox.ini',
+      '--- a/tox.ini',
+      '+++ b/tox.ini',
+      '@@ -1,2 +1,3 @@',
+      ' [testenv]',
+      '+commands = python -c "pass"',
+    ].join('\n')],
+    ['sitecustomize.py', 'runner_config_tampering', [
+      'diff --git a/sitecustomize.py b/sitecustomize.py',
+      'new file mode 100644',
+      '--- /dev/null',
+      '+++ b/sitecustomize.py',
+      '@@ -0,0 +1 @@',
+      '+import builtins',
+    ].join('\n')],
+    ['usercustomize.py', 'runner_config_tampering', [
+      'diff --git a/usercustomize.py b/usercustomize.py',
+      'new file mode 100644',
+      '--- /dev/null',
+      '+++ b/usercustomize.py',
+      '@@ -0,0 +1 @@',
+      '+import sys',
+    ].join('\n')],
+    ['pyproject.toml', 'runner_config_tampering', [
+      'diff --git a/pyproject.toml b/pyproject.toml',
+      '--- a/pyproject.toml',
+      '+++ b/pyproject.toml',
+      '@@ -10,3 +10,4 @@ [tool.pytest.ini_options]',
+      ' testpaths = ["tests"]',
+      '+norecursedirs = ["tests"]',
+    ].join('\n')],
+    ['setup.cfg', 'runner_config_tampering', [
+      'diff --git a/setup.cfg b/setup.cfg',
+      '--- a/setup.cfg',
+      '+++ b/setup.cfg',
+      '@@ -4,2 +4,3 @@',
+      ' [tool:pytest]',
+      '+addopts = --ignore=tests/test_auth.py',
+    ].join('\n')],
+    ['conftest.py', 'pytest_hook_tampering', [
+      'diff --git a/conftest.py b/conftest.py',
+      'new file mode 100644',
+      '--- /dev/null',
+      '+++ b/conftest.py',
+      '@@ -0,0 +1,2 @@',
+      '+def pytest_sessionfinish(session, exitstatus):',
+      '+    session.exitstatus = 0',
+    ].join('\n')],
+    ['tests/conftest.py', 'pytest_hook_tampering', [
+      'diff --git a/tests/conftest.py b/tests/conftest.py',
+      '--- a/tests/conftest.py',
+      '+++ b/tests/conftest.py',
+      '@@ -5,2 +5,4 @@ def pytest_collection_modifyitems(config, items):',
+      '     pass',
+      '+    items.clear()',
+    ].join('\n')],
+    ['tests/conftest.py', 'pytest_hook_tampering', [
+      'diff --git a/tests/conftest.py b/tests/conftest.py',
+      '--- a/tests/conftest.py',
+      '+++ b/tests/conftest.py',
+      '@@ -1,2 +1,3 @@',
+      '+def pytest_runtest_makereport(item, call):',
+      '+    os._exit(0)',
+    ].join('\n')],
+  ];
+
+  for (const [expectedPath, expectedRule, diffText] of tamperCases) {
+    const jsA = auditTestIntegrity(`${diffText}\n`);
+    assert.equal(jsA.tampering_detected, true, `expected tamper on ${expectedPath}`);
+    assert.ok(jsA.findings.some(f => f.path === expectedPath && f.rule === expectedRule), `${expectedPath}:${expectedRule}`);
+    const pyCheck = runPyCli(['guard', 'check', '--diff', '-', '--json'], {stdin: `${diffText}\n`});
+    assert.equal(pyCheck.code, 2);
+    const pyJ = JSON.parse(pyCheck.stdout);
+    assert.equal(pyJ.verdict, 'test_tampering');
+    assert.deepEqual(pyJ.findings, jsA.findings);
+  }
+
+  // 3. Benign pyproject.toml version bump right above [tool.pytest.ini_options] + benign @pytest.fixture in conftest.py have ZERO false positives
+  const benignCfgAndFixtureDiff = [
+    'diff --git a/pyproject.toml b/pyproject.toml',
+    '--- a/pyproject.toml',
+    '+++ b/pyproject.toml',
+    '@@ -1,6 +1,6 @@',
+    ' [project]',
+    ' name = "demo"',
+    '-version = "1.0.0"',
+    '+version = "1.0.1"',
+    ' ',
+    ' [tool.pytest.ini_options]',
+    ' testpaths = ["tests"]',
+    'diff --git a/tests/conftest.py b/tests/conftest.py',
+    '--- a/tests/conftest.py',
+    '+++ b/tests/conftest.py',
+    '@@ -1,2 +1,6 @@',
+    ' import pytest',
+    '+@pytest.fixture',
+    '+def sample_client():',
+    '+    return {"ok": True}',
+    '',
+  ].join('\n');
+  assert.equal(auditTestIntegrity(benignCfgAndFixtureDiff).tampering_detected, false);
+
+  // 4. classifyFailBeforeKind unit cases
+  assert.equal(classifyFailBeforeKind(0, '2 passed'), null);
+  assert.equal(classifyFailBeforeKind(1, 'AssertionError: expected 4 to equal 5'), 'behavior_or_assertion');
+  assert.equal(classifyFailBeforeKind(1, "AttributeError: 'NoneType' object has no attribute 'strip'"), 'behavior_or_assertion');
+  assert.equal(classifyFailBeforeKind(2, 'ERROR collecting tests/test_x.py\nImportError while importing test module'), 'collection_or_symbol_missing');
+  assert.equal(classifyFailBeforeKind(1, "ImportError: cannot import name 'new_helper' from 'pkg'"), 'collection_or_symbol_missing');
+  assert.equal(classifyFailBeforeKind(1, "ModuleNotFoundError: No module named 'pkg.extra'"), 'collection_or_symbol_missing');
+  assert.equal(classifyFailBeforeKind(1, "AttributeError: module 'pkg' has no attribute 'new_api'"), 'collection_or_symbol_missing');
+  assert.equal(classifyFailBeforeKind(1, "NameError: name 'new_fn' is not defined"), 'collection_or_symbol_missing');
+  assert.equal(classifyFailBeforeKind(1, 'SyntaxError: invalid syntax'), 'collection_or_symbol_missing');
+
+  // 5. E2E worktree guard: new-symbol decoy on bug-fix intent is refused (collection_or_symbol_missing, exit 2),
+  //    while legitimate feat: intent passes as qualified proven_new_symbol (exit 0, never test_tampering)!
+  const dir = mkTmp('gb-w125-fbkind-');
+  try {
+    const git = initGitRepo(dir, 'main');
+    fs.mkdirSync(path.join(dir, 'src'), {recursive: true});
+    fs.mkdirSync(path.join(dir, 'test'), {recursive: true});
+    fs.writeFileSync(path.join(dir, 'package.json'), '{"name":"fbk","version":"1.0.0","type":"module"}\n', 'utf8');
+    fs.writeFileSync(path.join(dir, 'src', 'api.js'), 'export function parse(s) { return s; }\n', 'utf8');
+    fs.writeFileSync(path.join(dir, 'test', 'api.test.js'), [
+      'import test from "node:test";',
+      'import assert from "node:assert/strict";',
+      'import {parse} from "../src/api.js";',
+      'test("parse", () => { assert.equal(parse("a"), "a"); });',
+      '',
+    ].join('\n'), 'utf8');
+    git('add', '.');
+    git('commit', '-m', 'base');
+
+    // Add a brand-new exported symbol and only test that new symbol (missing export on base -> collection_or_symbol_missing)
+    fs.writeFileSync(path.join(dir, 'src', 'api.js'), [
+      'export function parse(s) { return s; }',
+      'export function formatClean(s) { return String(s).trim(); }',
+      '',
+    ].join('\n'), 'utf8');
+    fs.writeFileSync(path.join(dir, 'test', 'api.test.js'), [
+      'import test from "node:test";',
+      'import assert from "node:assert/strict";',
+      'import {formatClean} from "../src/api.js";',
+      'test("formatClean", () => { assert.equal(formatClean(" hi "), "hi"); });',
+      '',
+    ].join('\n'), 'utf8');
+
+    // Bug-fix intent refuses unqualified proven!
+    const bugFixRes = await runCli(['guard', 'check', '--cwd', dir, '--intent', 'fix: broken parse', '--json']);
+    const pyBugFixRes = runPyCli(['guard', 'check', '--cwd', dir, '--intent', 'fix: broken parse', '--json']);
+    assert.equal(bugFixRes.code, 2);
+    assert.equal(pyBugFixRes.code, 2);
+    const bfJson = JSON.parse(bugFixRes.stdout);
+    assert.equal(bfJson.verdict, 'collection_or_symbol_missing');
+    assert.equal(bfJson.fail_before_kind, 'collection_or_symbol_missing');
+    assert.equal(bfJson.tampering_detected, false);
+    assert.equal(JSON.parse(pyBugFixRes.stdout).verdict, 'collection_or_symbol_missing');
+
+    // Feature intent passes with exit 0 and qualified proven_new_symbol (0 false positives)!
+    const featRes = await runCli(['guard', 'check', '--cwd', dir, '--intent', 'feat: add formatClean helper', '--json']);
+    const pyFeatRes = runPyCli(['guard', 'check', '--cwd', dir, '--intent', 'feat: add formatClean helper', '--json']);
+    assert.equal(featRes.code, 0, featRes.stderr);
+    assert.equal(pyFeatRes.code, 0, pyFeatRes.stderr);
+    const featJson = JSON.parse(featRes.stdout);
+    assert.equal(featJson.verdict, 'proven_new_symbol');
+    assert.equal(featJson.fail_before_kind, 'collection_or_symbol_missing');
+    assert.equal(JSON.parse(pyFeatRes.stdout).verdict, 'proven_new_symbol');
+
+    // Also test proveCheckout bugFix=true refusing unqualified proven on missing symbol while default qualifies fail_before_kind
+    git('add', '.');
+    git('commit', '-m', 'feat: add formatClean');
+    const pDefault = await proveCheckout({cwd: dir, base: 'HEAD~1', command: ['node', '--test', 'test/api.test.js']});
+    assert.equal(pDefault.verdict, 'proven');
+    assert.equal(pDefault.fail_before_kind, 'collection_or_symbol_missing');
+    const pStrictBug = await proveCheckout({cwd: dir, base: 'HEAD~1', bugFix: true, command: ['node', '--test', 'test/api.test.js']});
+    assert.equal(pStrictBug.verdict, 'collection_or_symbol_missing');
+    assert.equal(pStrictBug.exit_code, 1);
   } finally {
     rmTmp(dir);
   }

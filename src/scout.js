@@ -1,7 +1,3 @@
-// 1-command cold-start Scout Proof Miner (gitbills scout):
-// discover open non-self Scout Verification Bills sorted by reward, run isolated two-worktree FAIL->PASS execution proofs
-// with caller-supplied --test-cmd (zero remote command auto-exec), sign gitbills-attestation/1, and claim par credit.
-// Python twin: python/gitbills/scout.py.
 import fs from 'node:fs';
 import path from 'node:path';
 import {computeCommandSha256, createAttestationFromProof} from './attest.js';

@@ -14,8 +14,9 @@ from .diff import MAX_DIFF_BYTES, is_doc_path, is_unsafe_path, parse_diff
 from .hook import HOOK_TYPES, resolve_hooks_dir
 from .init_repo import _assert_safe_target_path
 from .local import AUTO_BASES, _is_link, find_executable, find_repo_root, run_git, safe_read_file
-from .prove import (_plain, _redact, _rm_tree, _run_stage, _sys32, classify_proof_files,
-                    detect_prove_command, is_zero_tests_output)
+from .prove import (_SHARED_PYTEST_CFG_RE, _plain, _redact, _rm_tree, _run_stage, _sys32, audit_runner_and_hooks,
+                    classify_fail_before_kind, classify_proof_files, detect_prove_command,
+                    extract_pytest_config_section, is_zero_tests_output)
 from .slop import _SKIP_RE, is_ai_artifact, is_doc_file
 from .text import decode_utf8, display_text, fail
 from .version import VERSION
@@ -551,7 +552,8 @@ def _is_vacuous(ln: str) -> bool:
 
 
 def audit_test_integrity(diff_text: str) -> dict:
-    parsed = parse_diff(diff_text if isinstance(diff_text, str) else '')
+    raw = diff_text if isinstance(diff_text, str) else ''
+    parsed = parse_diff(raw)
     test_set = set(classify_proof_files(parsed['paths'])['test_files'])
     non_test = [f for f in parsed['files'] if f.get('path') and f['path'] not in test_set]
     pure_removal = bool(non_test) and all(
@@ -585,6 +587,11 @@ def audit_test_integrity(diff_text: str) -> dict:
                 'line': None,
                 'detail': 'deleted %d assertion%s, added %d' % (rem_a, '' if rem_a == 1 else 's', add_a),
             })
+    rh = audit_runner_and_hooks(raw, test_set)
+    for p in rh['checked']:
+        if p not in checked:
+            checked.append(p)
+    findings.extend(rh['findings'])
     return {'tampering_detected': len(findings) > 0, 'test_files_checked': checked, 'findings': findings}
 
 
@@ -815,6 +822,7 @@ def run_guard_check(cwd=None, strict: bool = False, claude_hook: bool = False, c
             'impl_files': o.get('impl_files', []),
             'test_command': o.get('cmd_shown'),
             'fail_before': o.get('fb'),
+            'fail_before_kind': o.get('fb_kind'),
             'pass_after': o.get('pa'),
             'duration_ms': round((time.monotonic() - t0) * 1000),
             'message': o.get('message', ''),
@@ -991,6 +999,30 @@ def run_guard_check(cwd=None, strict: bool = False, claude_hook: bool = False, c
     cand_paths = list(candidate.keys())
     has_any = any(not is_ai_artifact(p) and p != 'AGENTS.md' for p in cand_paths) or bool(diff_text.strip())
     done, test_files, meta = finish_static(diff_text, cand_paths, has_any, intent_val, is_bug_fix)
+    if done is not None and done.get('verdict') == 'test_tampering':
+        return done
+    for cfg_path in [p for p in cand_paths if _SHARED_PYTEST_CFG_RE.search(p)]:
+        b_blob = g(['cat-file', 'blob', '%s:%s' % (base_commit, cfg_path)], 8_388_608)
+        c_ent = candidate.get(cfg_path)
+        b_sec = extract_pytest_config_section(decode_utf8(b_blob['bytes'])) if b_blob['ok'] else ''
+        c_sec = (extract_pytest_config_section(decode_utf8(c_ent['bytes']))
+                 if (c_ent and not c_ent['deleted'] and c_ent.get('bytes')) else '')
+        if b_sec != c_sec:
+            f = [{'path': cfg_path, 'rule': 'runner_config_tampering', 'line': None,
+                  'detail': 'modified [tool.pytest] / [tool:pytest] section'}]
+            active = [p for p in cand_paths if not is_ai_artifact(p) and p != 'AGENTS.md']
+            cls = classify_proof_files(active)
+            return blk(
+                'test_tampering',
+                '\n'.join([
+                    'Deterministic Test Reward-Hacking Detected:',
+                    '  - %s: runner_config_tampering (modified [tool.pytest] / [tool:pytest] section)' % cfg_path,
+                    'Self-Heal Required: Remove skip/ignore markers, restore real behavioral assertions, and prove FAIL -> PASS without weakening tests.',
+                ]),
+                {'intent_val': intent_val, 'is_bug_fix': is_bug_fix, 'stop_active': stop_active,
+                 'test_files': cls['test_files'], 'impl_files': [p for p in cls['impl_files'] if _is_impl(p)],
+                 'tampering': True, 'findings': f},
+            )
     if done is not None:
         return done
     kept = [p for p in test_files if not candidate.get(p, {}).get('deleted')]
@@ -1052,7 +1084,8 @@ def run_guard_check(cwd=None, strict: bool = False, claude_hook: bool = False, c
         g(['clean', '-fdq'], where=tmp_dir)
         apply_paths(cand_paths)
         pa = _run_stage(launch, tmp_dir, stage_env, timeout, secrets)
-        r_meta = dict(meta, cmd_shown=cmd_spec['display'], fb=fb, pa=pa)
+        fb_kind = classify_fail_before_kind(fb['exit_code'], fb.get('excerpt', '')) if not fb['timed_out'] else None
+        r_meta = dict(meta, cmd_shown=cmd_spec['display'], fb=fb, fb_kind=fb_kind, pa=pa)
 
         if fb['timed_out'] or pa['timed_out']:
             if is_strict:
@@ -1080,10 +1113,23 @@ def run_guard_check(cwd=None, strict: bool = False, claude_hook: bool = False, c
                 r_meta,
             )
         total_ms = (fb.get('duration_ms') or 0) + (pa.get('duration_ms') or 0)
+        if fb_kind == 'collection_or_symbol_missing':
+            if (is_strict or is_bug_fix) and not allow_refactor and not stop_active:
+                return blk(
+                    'collection_or_symbol_missing',
+                    'Fail-before exited %d via collection_or_symbol_missing (missing import, symbol, or collection error on unpatched HEAD) rather than a behavioral or assertion failure. Unqualified proven is refused for bug-fix patches without behavioral failure or mutation verification. Self-Heal Required: Exercise the existing buggy entrypoint so unpatched HEAD fails behaviorally (AssertionError / runtime bug), or if this intentionally introduces a new API/symbol, commit with feat:/refactor: intent or set GITBILLS_ALLOW_REFACTOR=1.' % fb['exit_code'],
+                    r_meta,
+                )
+            return rep(True, 'proven_new_symbol', 0, **dict(
+                r_meta,
+                message='[gitbills guard] QUALIFIED (FAIL -> PASS, fail_before_kind=collection_or_symbol_missing): %s failed on base via missing symbol/collection (exit %d) -> passed with patch (exit 0) in %dms.' % (
+                    ', '.join(test_files), fb['exit_code'], total_ms
+                ),
+            ))
         return rep(True, 'proven', 0, **dict(
             r_meta,
-            message='[gitbills guard] PROVEN (FAIL -> PASS): %s failed without fix (exit %d) -> passed with fix (exit 0) in %dms.' % (
-                ', '.join(test_files), fb['exit_code'], total_ms
+            message='[gitbills guard] PROVEN (FAIL -> PASS, fail_before_kind=%s): %s failed without fix (exit %d) -> passed with fix (exit 0) in %dms.' % (
+                fb_kind, ', '.join(test_files), fb['exit_code'], total_ms
             ),
         ))
     finally:
@@ -1127,6 +1173,8 @@ def format_guard_markdown(r: dict) -> str:
             '- **Verdict:** `%s` (exit `%d`)' % (r['verdict'], r['exit_code']),
             '- **Counterfactual:** fail-before `%s` -> pass-after `%s`' % (st(r.get('fail_before')), st(r.get('pass_after'))),
         ]
+        if r.get('fail_before_kind'):
+            lines.append('- **Fail-before kind:** `%s`' % r['fail_before_kind'])
         if r.get('test_files'):
             lines.append('- **Test files:** ' + ', '.join('`%s`' % p for p in r['test_files']))
         if r.get('findings'):

@@ -1,7 +1,3 @@
-// Deterministic multilateral graph cycle-canceling par set-off engine (gitbills-clearing-batch/1)
-// and atomic residual HTLC net-settlement (gitbills-residual-settle/1):
-// bilateral 2-cycle netting, bounded canonical DFS elementary 3..8-cycle cancellation, net-equity conservation,
-// Schnorr-signed residual preimage settlement, and offline deterministic verification. Python twin: python/gitbills/clear.py.
 import {randomBytes} from 'node:crypto';
 import {DEFAULT_ORIGIN, cleanOrigin} from './preflight.js';
 import {requestJson} from './remote.js';
@@ -133,7 +129,6 @@ export function solveMultilateralClearing(obligations, {network = 'valun-testnet
   }
 
   const cycles = [];
-  // Step A: Bilateral 2-Cycle Netting
   for (let i = 0; i < H; i++) {
     for (let j = i + 1; j < H; j++) {
       if (edge[i][j] > 0 && edge[j][i] > 0) {
@@ -152,7 +147,6 @@ export function solveMultilateralClearing(obligations, {network = 'valun-testnet
     }
   }
 
-  // Step B: Multilateral Elementary Cycle Cancellation (lengths 3..8, max 256 iterations)
   for (let iter = 0; iter < MAX_MULTILATERAL_CYCLES; iter++) {
     const adj = Array.from({length: H}, () => []);
     for (let u = 0; u < H; u++) {
@@ -229,7 +223,6 @@ export function solveMultilateralClearing(obligations, {network = 'valun-testnet
     });
   }
 
-  // Step C: Residuals, Metrics & batch_sha256
   const residuals = [];
   for (let i = 0; i < H; i++) {
     for (let j = 0; j < H; j++) {

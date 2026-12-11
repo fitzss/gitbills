@@ -8,7 +8,9 @@ from .policy import (POLICY_BLOCK, POLICY_HEADING, POLICY_PROTOCOL, append_polic
                      format_policy_terminal, has_linked_issue, matches_protected, parse_policy)
 
 hasLinkedIssue = has_linked_issue
-from .prove import (PROOF_PROTOCOL, classify_proof_files, detectProveCommand, detect_prove_command, format_proof_terminal,
+from .prove import (PROOF_PROTOCOL, auditRunnerAndHooks, audit_runner_and_hooks, classifyFailBeforeKind,
+                    classify_fail_before_kind, classify_proof_files, detectProveCommand, detect_prove_command,
+                    extractPytestConfigSection, extract_pytest_config_section, format_proof_terminal,
                     isZeroTestsOutput, is_zero_tests_output, prove_checkout, prove_pull_request)
 
 provePullRequest = prove_pull_request
@@ -243,8 +245,10 @@ from .vouch import (clean_login, clean_repo, clean_sha, lookup_vouched_td, parse
 __version__ = VERSION
 __all__ = [
     'MAX_DIFF_BYTES', 'is_unsafe_path', 'parse_diff', 'collect_git_diff', 'detect_github_repo', 'find_executable',
-    'preflight_checkout', 'safe_read_file', 'PROOF_PROTOCOL', 'classify_proof_files', 'detectProveCommand',
-    'detect_prove_command', 'format_proof_terminal', 'isZeroTestsOutput', 'is_zero_tests_output',
+    'preflight_checkout', 'safe_read_file', 'PROOF_PROTOCOL', 'auditRunnerAndHooks', 'audit_runner_and_hooks',
+    'classifyFailBeforeKind', 'classify_fail_before_kind', 'classify_proof_files', 'detectProveCommand',
+    'detect_prove_command', 'extractPytestConfigSection', 'extract_pytest_config_section', 'format_proof_terminal',
+    'isZeroTestsOutput', 'is_zero_tests_output',
     'prove_checkout', 'prove_pull_request', 'provePullRequest',
     'HOOK_MARKER', 'HOOK_PROTOCOL', 'HOOK_TYPES', 'format_hook_terminal', 'hook_status', 'install_hook',
     'render_hook_script', 'resolve_hooks_dir', 'uninstall_hook',

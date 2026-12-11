@@ -1,7 +1,3 @@
-// Fraud-proof execution challenges (gitbills-challenge/1):
-// deterministic two-worktree re-execution against diff-bound execution attestations (gitbills-attestation/1),
-// zero-remote-command-injection SHA-256 command lock, anti-self-challenge enforcement, offline verification, and live queries.
-// Python twin: python/gitbills/challenge.py.
 import fs from 'node:fs';
 import path from 'node:path';
 import {randomBytes} from 'node:crypto';
@@ -469,12 +465,10 @@ export async function runChallenge({attestation, testCmd, repoDir = null, timeou
   const cleanOrig = cleanOrigin(origin);
   const target = await resolveTargetAttestation(attestation, {cwd, origin: cleanOrig, fetchImpl, readText});
 
-  // Security gate: caller-supplied --test-cmd MUST hash-match target.command_sha256 BEFORE any execution!
   if (callerCmdSha256 !== target.command_sha256) {
     fail('invalid_field', 'caller --test-cmd SHA-256 does not match target attestation command_sha256');
   }
 
-  // Load challenger identity and enforce anti-self-challenge BEFORE any execution!
   const {record: id} = loadIdentity({cwd, env, identityFile});
   if (id.pubkey.toLowerCase() === target.attester_pubkey.toLowerCase()) {
     fail('invalid_field', 'self-challenge refused: challenger_pubkey must differ from target attester_pubkey');

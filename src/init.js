@@ -1,6 +1,3 @@
-// One-command anti-tautology & agent-ready repository bootstrapper (gitbills-init/1).
-// Writes .github/workflows/anti-tautology.yml by default, plus optional .mcp.json, .vscode/mcp.json,
-// AGENTS.md, and .github/PULL_REQUEST_TEMPLATE.md offline with zero dependencies and strict symlink guards.
 import fs from 'node:fs';
 import path from 'node:path';
 import {GitBillsError, fail} from './text.js';

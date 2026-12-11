@@ -1,5 +1,3 @@
-// Empirical Sandbox Execution Observations (gitbills-observation/1), Live Observatory (gitbills-observatory/1),
-// and Reciprocal Peer Verification Requests (gitbills-verify-request/1). Python twin: python/gitbills/observatory.py.
 import {randomBytes} from 'node:crypto';
 import {ATTESTATION_RISK_GRADES, computeCommandSha256, computeTestFilesSha256} from './attest.js';
 import {cleanBillRepo, isValidBillRepo} from './bill.js';

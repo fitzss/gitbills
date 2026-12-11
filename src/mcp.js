@@ -1,4 +1,3 @@
-// gitbills mcp: a stdio MCP server (JSON-RPC 2.0 by line or Content-Length). Its twin: python/gitbills/mcp.py.
 import fs from 'node:fs';
 import {VERSION} from './version.js';
 import {evaluatePreflight} from './preflight.js';
@@ -1158,7 +1157,6 @@ const reply = (id, k, v) => ({jsonrpc: '2.0', id, [k]: v});
 const rpcError = (id, code, message) => reply(id, 'error', {code, message});
 const toolResult = (value, isError) => ({content: [{type: 'text', text: asciiJson(value, 0)}], structuredContent: value, isError});
 
-/** The answer to one parsed JSON-RPC message, or null (a notification, or a response from the client). */
 export async function handleMcpMessage(m, {env = process.env, fetchImpl = globalThis.fetch, toolset = null} = {}) {
   if (!isObj(m)) return rpcError(null, -32600, 'Invalid Request');
   const id = typeof m.id === 'string' || Number.isSafeInteger(m.id) ? m.id : null;
@@ -1191,7 +1189,6 @@ export async function handleMcpMessage(m, {env = process.env, fetchImpl = global
   }
 }
 
-/** Serve until the input ends: 0, or 1 after a header block without Content-Length (nothing after it can be framed). */
 export async function serveMcp({input = process.stdin, output = process.stdout, env = process.env, fetchImpl = globalThis.fetch, toolset = null} = {}) {
   const MAX = 8_388_608, o = {env, fetchImpl, toolset};
   let mode = null, buf = Buffer.alloc(0), want = -1, skip = 0, drop = false;

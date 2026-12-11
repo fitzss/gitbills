@@ -18,7 +18,7 @@ jobs:
     if: github.event_name != 'issue_comment' || (github.event.issue.pull_request && contains(github.event.comment.body, ' vouch '))
     runs-on: ubuntu-latest
     steps:
-      - uses: fitzss/gitbills@<40-hex commit of v0.20.0>   # v0.20.0
+      - uses: fitzss/gitbills@<40-hex commit of v0.20.1>   # v0.20.1
 ```
 
 ## Anti-Tautology `FAIL -> PASS` CI Gate (Public & Private Repos)
@@ -42,7 +42,7 @@ jobs:
         with:
           fetch-depth: 0
       # Install your project's dependencies (npm ci / pip install -e . / etc.)
-      - uses: fitzss/gitbills@<40-hex commit of v0.20.0>   # v0.20.0
+      - uses: fitzss/gitbills@<40-hex commit of v0.20.1>   # v0.20.1
         with:
           prove-command: auto              # auto-detects npm/node/pytest/unittest/cargo/go
           sandbox: auto                    # uses bwrap --unshare-net when available on Linux

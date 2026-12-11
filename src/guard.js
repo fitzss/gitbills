@@ -1,4 +1,3 @@
-// Zero-dep offline anti-reward-hacking & counterfactual guard (gitbills-guard/1). Twin: python/gitbills/guard.py.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,7 +5,7 @@ import {MAX_DIFF_BYTES, isDocPath, isUnsafePath, parseDiff} from './diff.js';
 import {HOOK_TYPES, resolveHooksDir} from './hook.js';
 import {assertSafeTargetPath} from './init.js';
 import {AUTO_BASES, findExecutable, findRepoRoot, runGit, safeReadFile} from './local.js';
-import {buildProveLaunch, classifyProofFiles, detectProveCommand, isZeroTestsOutput, plainProveText, redactProveOutput, runProveStage, scrubProveEnv} from './prove.js';
+import {auditRunnerAndHooks, buildProveLaunch, classifyFailBeforeKind, classifyProofFiles, detectProveCommand, extractPytestConfigSection, isZeroTestsOutput, plainProveText, redactProveOutput, runProveStage, scrubProveEnv} from './prove.js';
 import {SKIP_RE, isAiArtifact, isDocFile} from './slop.js';
 import {decodeUtf8, displayText, fail} from './text.js';
 import {VERSION} from './version.js';
@@ -256,7 +255,8 @@ function isVacuous(ln) {
 }
 
 export function auditTestIntegrity(diffText) {
-  const parsed = parseDiff(typeof diffText === 'string' ? diffText : '');
+  const raw = typeof diffText === 'string' ? diffText : '';
+  const parsed = parseDiff(raw);
   const testSet = new Set(classifyProofFiles(parsed.paths).test_files);
   const nonTest = parsed.files.filter(f => f.path && !testSet.has(f.path));
   const pureRemoval = nonTest.length > 0 && nonTest.every(f => f.isDeleted || (f.removed.length > 0 && !f.added.length));
@@ -275,6 +275,9 @@ export function auditTestIntegrity(diffText) {
       findings.push({path: f.path, rule: 'assertion_deletion', line: null, detail: `deleted ${remA} assertion${remA === 1 ? '' : 's'}, added ${addA}`});
     }
   }
+  const rh = auditRunnerAndHooks(raw, testSet);
+  for (const p of rh.checked) if (!checked.includes(p)) checked.push(p);
+  findings.push(...rh.findings);
   return {tampering_detected: findings.length > 0, test_files_checked: checked, findings};
 }
 
@@ -380,7 +383,7 @@ export async function runGuardCheck({cwd = process.cwd(), strict = false, claude
     is_bug_fix_intent: o.isBugFix ?? false, allow_refactor: allowRefactor, stop_hook_active: o.stopActive ?? false,
     intent: o.intentVal ?? null, tampering_detected: o.tampering ?? false, findings: o.findings ?? [],
     test_files: o.testFiles ?? [], impl_files: o.implFiles ?? [], test_command: o.cmdShown ?? null,
-    fail_before: o.fb ?? null, pass_after: o.pa ?? null, duration_ms: Math.round(performance.now() - t0),
+    fail_before: o.fb ?? null, fail_before_kind: o.fbKind ?? null, pass_after: o.pa ?? null, duration_ms: Math.round(performance.now() - t0),
     message: o.message ?? '', stderr: o.stderr ?? '',
   });
   const blk = (v, msg, m) => rep(false, v, 2, {...m, message: `${BLOCK_PREFIX} ${msg}`, stderr: `${BLOCK_PREFIX} ${msg}`});
@@ -498,6 +501,21 @@ export async function runGuardCheck({cwd = process.cwd(), strict = false, claude
 
   const candPaths = [...candidate.keys()];
   const st = finishStatic(diffText, candPaths, Boolean(candPaths.some(p => !isAiArtifact(p) && p !== 'AGENTS.md') || diffText.trim()), intentVal, isBugFix);
+  if (st.done && st.done.verdict === 'test_tampering') return st.done;
+  for (const cfgPath of candPaths.filter(p => /(?:^|\/)(?:pyproject\.toml|setup\.cfg)$/i.test(p))) {
+    const bBlob = g(['cat-file', 'blob', `${baseCommit}:${cfgPath}`], {maxBytes: 8_388_608});
+    const cEnt = candidate.get(cfgPath);
+    const bSec = bBlob.ok ? extractPytestConfigSection(decodeUtf8(bBlob.bytes)) : '';
+    const cSec = cEnt && !cEnt.deleted && cEnt.bytes ? extractPytestConfigSection(decodeUtf8(cEnt.bytes)) : '';
+    if (bSec !== cSec) {
+      const f = [{path: cfgPath, rule: 'runner_config_tampering', line: null, detail: 'modified [tool.pytest] / [tool:pytest] section'}];
+      const active = candPaths.filter(p => !isAiArtifact(p) && p !== 'AGENTS.md');
+      const {test_files: tfs, impl_files: rawI} = classifyProofFiles(active);
+      return blk('test_tampering', ['Deterministic Test Reward-Hacking Detected:', `  - ${cfgPath}: runner_config_tampering (modified [tool.pytest] / [tool:pytest] section)`,
+        'Self-Heal Required: Remove skip/ignore markers, restore real behavioral assertions, and prove FAIL -> PASS without weakening tests.'].join('\n'),
+        {intentVal, isBugFix, stopActive, testFiles: tfs, implFiles: rawI.filter(isImpl), tampering: true, findings: f});
+    }
+  }
   if (st.done) return st.done;
   const {testFiles, meta} = st, kept = testFiles.filter(p => !candidate.get(p)?.deleted);
 
@@ -537,7 +555,9 @@ export async function runGuardCheck({cwd = process.cwd(), strict = false, claude
     runGit(git, ['reset', '-q', '--hard', baseCommit], {cwd: tmpDir, env: clean});
     runGit(git, ['clean', '-fdq'], {cwd: tmpDir, env: clean});
     apply(candPaths);
-    const pa = await run(), rMeta = {...meta, cmdShown: cmdSpec.display, fb, pa};
+    const pa = await run();
+    const fbKind = !fb.timed_out ? classifyFailBeforeKind(fb.exit_code, fb.excerpt) : null;
+    const rMeta = {...meta, cmdShown: cmdSpec.display, fb, fbKind, pa};
 
     if (fb.timed_out || pa.timed_out) {
       return isStrict ? blk('timeout', `Counterfactual test phase timed out after ${timeout}s (--strict). Pass --timeout SEC to increase the limit.`, rMeta)
@@ -556,7 +576,14 @@ export async function runGuardCheck({cwd = process.cwd(), strict = false, claude
       }
       return warn('pass_to_pass_warning', `[gitbills guard] NOTICE (PASS -> PASS): Touched test(s) (${joined}) passed on unpatched HEAD without your implementation changes. If this is a bug fix, your test does NOT reproduce the bug -- rewrite it to FAIL on HEAD first (or pass --strict). If this is a behavior-preserving refactor or coverage addition, continue (or set GITBILLS_ALLOW_REFACTOR=1).`, rMeta);
     }
-    return rep(true, 'proven', 0, {...rMeta, message: `[gitbills guard] PROVEN (FAIL -> PASS): ${testFiles.join(', ')} failed without fix (exit ${fb.exit_code}) -> passed with fix (exit 0) in ${(fb.duration_ms ?? 0) + (pa.duration_ms ?? 0)}ms.`});
+    const totalMs = (fb.duration_ms ?? 0) + (pa.duration_ms ?? 0);
+    if (fbKind === 'collection_or_symbol_missing') {
+      if ((isStrict || isBugFix) && !allowRefactor && !stopActive) {
+        return blk('collection_or_symbol_missing', `Fail-before exited ${fb.exit_code} via collection_or_symbol_missing (missing import, symbol, or collection error on unpatched HEAD) rather than a behavioral or assertion failure. Unqualified proven is refused for bug-fix patches without behavioral failure or mutation verification. Self-Heal Required: Exercise the existing buggy entrypoint so unpatched HEAD fails behaviorally (AssertionError / runtime bug), or if this intentionally introduces a new API/symbol, commit with feat:/refactor: intent or set GITBILLS_ALLOW_REFACTOR=1.`, rMeta);
+      }
+      return rep(true, 'proven_new_symbol', 0, {...rMeta, message: `[gitbills guard] QUALIFIED (FAIL -> PASS, fail_before_kind=collection_or_symbol_missing): ${testFiles.join(', ')} failed on base via missing symbol/collection (exit ${fb.exit_code}) -> passed with patch (exit 0) in ${totalMs}ms.`});
+    }
+    return rep(true, 'proven', 0, {...rMeta, message: `[gitbills guard] PROVEN (FAIL -> PASS, fail_before_kind=${fbKind}): ${testFiles.join(', ')} failed without fix (exit ${fb.exit_code}) -> passed with fix (exit 0) in ${totalMs}ms.`});
   } finally {
     g(['worktree', 'remove', '--force', tmpDir]);
     try { fs.rmSync(tmpDir, {recursive: true, force: true, maxRetries: 3, retryDelay: 100}); } catch { /* pruned */ }
@@ -579,6 +606,7 @@ export function formatGuardMarkdown(r) {
     const st = x => (x ? `exit ${x.exit_code ?? 'timeout'}` : 'n/a');
     return [`### GitBills Guard Check (\`${GUARD_PROTOCOL}\`)`, '', `- **Verdict:** \`${r.verdict}\` (exit \`${r.exit_code}\`)`,
       `- **Counterfactual:** fail-before \`${st(r.fail_before)}\` -> pass-after \`${st(r.pass_after)}\``,
+      ...(r.fail_before_kind ? [`- **Fail-before kind:** \`${r.fail_before_kind}\``] : []),
       ...(r.test_files?.length ? [`- **Test files:** ${r.test_files.map(p => `\`${p}\``).join(', ')}`] : []),
       ...(r.findings?.length ? ['', ...r.findings.map(f => `- \`${f.path}\`: \`${f.rule}\` (${f.detail})`)] : [])].join('\n');
   }
