@@ -94,7 +94,7 @@ class TestInitRepo(unittest.TestCase):
     def test_cli_and_mcp_tool_registration(self):
         names = [t['name'] for t in MCP_TOOLS]
         self.assertIn('gitbills_init', names)
-        self.assertEqual(len(MCP_TOOLS), 26)
+        self.assertEqual(len(MCP_TOOLS), 27)
         with tempfile.TemporaryDirectory(prefix='gb-py-init-cli-') as tmp:
             out = []
             rc = main(['init', '--repo', 'octo/app', '--cwd', tmp, '--dry-run', '--json'], out=out.append, err=lambda s: None)

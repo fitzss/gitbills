@@ -21,6 +21,71 @@ export function classifyProofFiles(paths, testFiles = null) {
   return {test_files: paths.filter(isTest), impl_files: paths.filter(p => !isTest(p))};
 }
 
+/** Detect explicit zero-test framework banners (pytest, unittest, node --test, go test, cargo test). */
+export function isZeroTestsOutput(excerpt, _exitCode = null) {
+  if (typeof excerpt !== 'string' || !excerpt) return false;
+  if (/\bcollected 0 items\b|\bno tests ran in\b/i.test(excerpt)) return true;
+  if (/\bRan 0 tests in\b/i.test(excerpt)) return true;
+  if (/(?:^|\n)(?:\u2139|\[U\+2139\]|#|[ \t])*tests 0(?:\b|[ \t\r\n]|$)/i.test(excerpt)) return true;
+  if (/testing:[ \t]+warning:[ \t]+no tests to run/i.test(excerpt)) return true;
+  if (/\[no test files\]|\[no tests to run\]/i.test(excerpt)) {
+    const lines = excerpt.split(/\r?\n/);
+    const hasRealOk = lines.some(l => /^ok[ \t]+\S+[ \t]+(?:[0-9]|\(cached\))/i.test(l)
+      && !/\[no test files\]|\[no tests to run\]/i.test(l));
+    if (!hasRealOk) return true;
+  }
+  if (/\brunning 0 tests\b/i.test(excerpt) && !/\brunning [1-9][0-9]* tests?\b/i.test(excerpt)) return true;
+  return false;
+}
+
+/** Deterministically detect a repository's native test command offline (for prove --auto / prove-command: "auto"). */
+export function detectProveCommand(cwd, env = process.env) {
+  const dir = typeof cwd === 'string' && cwd.trim() ? cwd : process.cwd();
+  const has = name => { try { return fs.existsSync(path.join(dir, name)); } catch { return false; } };
+  const hasPyTests = rel => {
+    try {
+      const full = path.join(dir, rel);
+      for (const e of fs.readdirSync(full, {withFileTypes: true})) {
+        if (e.isFile() && (/^test_.*\.py$/i.test(e.name) || /_test\.py$/i.test(e.name))) return true;
+        if (e.isDirectory()) {
+          for (const sub of fs.readdirSync(path.join(full, e.name), {withFileTypes: true})) {
+            if (sub.isFile() && (/^test_.*\.py$/i.test(sub.name) || /_test\.py$/i.test(sub.name))) return true;
+          }
+        }
+      }
+    } catch { /* missing or unreadable */ }
+    return false;
+  };
+  if (has('package.json')) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+      const scripts = pkg !== null && typeof pkg === 'object' && !Array.isArray(pkg)
+        && pkg.scripts !== null && typeof pkg.scripts === 'object' && !Array.isArray(pkg.scripts)
+        ? pkg.scripts : null;
+      if (scripts) {
+        for (const [key, cmd] of [['test', 'npm test'], ['test:unit', 'npm run test:unit'], ['test:specs', 'npm run test:specs']]) {
+          const val = typeof scripts[key] === 'string' ? scripts[key].trim() : '';
+          if (val && !/no test specified/i.test(val)) {
+            return {command: cmd, ecosystem: 'javascript'};
+          }
+        }
+      }
+    } catch { /* fall through */ }
+    if (has('test') || has('tests')) return {command: 'node --test', ecosystem: 'javascript'};
+  }
+  if (has('Cargo.toml')) return {command: 'cargo test', ecosystem: 'rust'};
+  if (has('go.mod')) return {command: 'go test ./...', ecosystem: 'go'};
+  if (has('pyproject.toml') || has('pytest.ini') || has('setup.cfg') || has('setup.py') || has('requirements.txt')
+    || hasPyTests('tests') || hasPyTests('python/tests')) {
+    const pyTest = findExecutable('pytest', env);
+    if (pyTest) return {command: 'pytest -q', ecosystem: 'python'};
+    const testDir = has('python/tests') ? 'python/tests' : 'tests';
+    const pyPrefix = has('python/src') ? 'PYTHONPATH=python/src ' : (has('python') ? 'PYTHONPATH=python ' : '');
+    return {command: `${pyPrefix}python3 -m unittest discover -s ${testDir}`, ecosystem: 'python'};
+  }
+  return null;
+}
+
 // Secrets out: each scrubbed value (8 characters or more), whole PEM private keys, the scanner's secret patterns.
 const SECRET_RES = [/-----BEGIN [A-Z0-9 ]*PRIVATE KEY[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g,
   ...RULES.filter(r => r.rule === 'secret_leak').map(r => new RegExp(r.pattern.replace('(?:^|[^', '(?<!['), `${r.flags}g`))];
@@ -221,18 +286,22 @@ export async function proveCheckout({cwd = process.cwd(), base = null, head: hea
     if (gone.length) must('rm', '-q', '-f', '--', ...gone);
     if (kept.length) must('checkout', head, '--', ...kept);
     const fb = await run();
-    if ((fb.timed_out || fb.exit_code === 0) && !alwaysRunPassAfter) {
-      return proof(fb.timed_out ? 'timeout_before' : 'tautological_test', pr, fb);
+    const fbZero = (fb.exit_code === 0 || fb.exit_code === 5) && isZeroTestsOutput(fb.excerpt, fb.exit_code);
+    if (!alwaysRunPassAfter) {
+      if (fb.timed_out) return proof('timeout_before', pr, fb);
+      if (fb.exit_code === 0) return proof(fbZero ? 'no_tests_executed' : 'tautological_test', pr, fb);
     }
     must('reset', '-q', '--hard', mb === baseSha ? head : baseSha);
     must('clean', '-fdq');
     if (mb !== baseSha && !wt(['merge', '-q', '--no-commit', '--no-ff', head], ['-c', 'user.name=gitbills', '-c', 'user.email=gitbills@localhost',
       '-c', 'rerere.enabled=false'])) {
       wt(['merge', '--abort']);
-      return proof(fb.timed_out ? 'timeout_before' : fb.exit_code === 0 ? 'tautological_test' : 'merge_conflict', pr, fb);
+      return proof(fb.timed_out ? 'timeout_before' : fb.exit_code === 0 ? (fbZero ? 'no_tests_executed' : 'tautological_test') : 'merge_conflict', pr, fb);
     }
     const pa = await run();
+    const paZero = (pa.exit_code === 0 || pa.exit_code === 5) && isZeroTestsOutput(pa.excerpt, pa.exit_code);
     if (fb.timed_out) return proof('timeout_before', pr, fb, pa);
+    if (paZero || (fb.exit_code === 0 && fbZero)) return proof('no_tests_executed', pr, fb, pa);
     if (fb.exit_code === 0) return proof('tautological_test', pr, fb, pa);
     return proof(pa.timed_out ? 'timeout_after' : pa.exit_code === 0 ? 'proven' : 'fix_failed', pr, fb, pa);
   } finally {

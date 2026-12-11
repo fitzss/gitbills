@@ -151,7 +151,7 @@ test('gitbills init: every generated file scans Grade A (0 findings) under GitBi
 test('gitbills init CLI & gitbills_init MCP match byte-for-byte across Node and Python for default, --all, and individual flags', async () => {
   const tool = MCP_TOOLS.find(t => t.name === 'gitbills_init');
   assert.ok(tool, 'gitbills_init registered in MCP_TOOLS');
-  assert.equal(MCP_TOOLS.length, 26);
+  assert.equal(MCP_TOOLS.length, 27);
 
   const flagCombos = [
     [],

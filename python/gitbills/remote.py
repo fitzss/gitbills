@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from urllib.parse import quote, urlsplit
 
 from .preflight import DEFAULT_ORIGIN, clean_origin
-from .text import GitBillsError, decode_utf8, display_text, fail, js_num, md_code
+from .text import GitBillsError, decode_utf8, display_text, fail, has_lone_surrogate, js_num, js_trim, md_code, sha256_hex
 from .version import VERSION
 from .vouch import clean_login, clean_repo, parse_pr_ref, vouch_command, clean_sha
 
@@ -1397,6 +1397,207 @@ def format_submitted_work_markdown(w) -> str:
     if isinstance(c, dict) and isinstance(c.get('upstream_pr_markdown'), str):
         return c['upstream_pr_markdown']
     return w.get('upstream_pr_markdown') or ''
+
+
+# prove-patch: pre-PR remote counterfactual sandbox patch proving (POST ${origin}/pilot/v1/gitbills/patch-proofs).
+PATCH_PROOF_PROTOCOL = 'gitbills-patch-proof/1'
+MAX_PATCH_DIFF_BYTES = 65_536
+_PATCH_BILL_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}\Z', _A)
+_PATCH_VERDICT_RE = re.compile(r'^[A-Za-z0-9_]{1,48}\Z', _A)
+_PATCH_STATUS_RE = re.compile(r'^[A-Za-z0-9_]{1,32}\Z', _A)
+_HEX64_RE = re.compile(r'^[0-9a-fA-F]{64}\Z', _A)
+
+
+def clean_patch_bill_id(v):
+    if v is None:
+        return None
+    if not isinstance(v, str):
+        fail('invalid_field', 'bill_id must be 2 to 128 ASCII characters (letters, digits, ., _, :, -).')
+    t = v.strip()
+    if not _PATCH_BILL_ID_RE.match(t):
+        fail('invalid_field', 'bill_id must be 2 to 128 ASCII characters (letters, digits, ., _, :, -).')
+    return t
+
+
+def clean_patch_test_command(v):
+    if v is None:
+        return None
+    if not isinstance(v, str):
+        fail('invalid_field', 'test_command must be a non-empty printable ASCII string (1 to 512 chars).')
+    t = v.strip()
+    if len(t) < 1 or len(t) > 512 or not _PRINTABLE_ASCII_RE.match(t):
+        fail('invalid_field', 'test_command must be a non-empty printable ASCII string (1 to 512 chars).')
+    return t
+
+
+def normalize_patch_proof(j, repo: str, diff: str, base_sha=None, test_command=None, bill_id=None,
+                          wait_seconds: int = 25, origin: str = DEFAULT_ORIGIN, status_code: int = 200) -> dict:
+    """Normalize gitbills.com patch-proof JSON into gitbills-patch-proof/1 (src/remote.js normalizePatchProof)."""
+    top = j if _is_obj(j) else {}
+    p = top['patch_proof'] if _is_obj(top.get('patch_proof')) else (top['proof'] if _is_obj(top.get('proof')) else top)
+
+    def pick_str(k, fallback=None):
+        vp = p.get(k)
+        if isinstance(vp, str) and vp.strip():
+            return vp.strip()
+        vt = top.get(k)
+        if isinstance(vt, str) and vt.strip():
+            return vt.strip()
+        return fallback
+
+    raw_id = pick_str('proof_id', pick_str('patch_proof_id', pick_str('id', ''))) or ''
+    proof_id = display_text(raw_id, 80)
+    raw_verdict = pick_str('verdict', None)
+    clean_verdict = raw_verdict.lower() if (raw_verdict and _PATCH_VERDICT_RE.match(raw_verdict)) else None
+    raw_status = pick_str('status', None)
+    if raw_status and _PATCH_STATUS_RE.match(raw_status):
+        status = raw_status.lower()
+    elif clean_verdict and clean_verdict not in ('pending', 'queued', 'running'):
+        status = 'completed'
+    else:
+        status = 'queued' if status_code in (201, 202) else 'completed'
+    verdict = clean_verdict if clean_verdict is not None else (
+        'pending' if status in ('queued', 'running', 'pending') else 'unknown'
+    )
+    out_base = _sha_of(p.get('base_sha') if p.get('base_sha') is not None else top.get('base_sha')) or base_sha
+    raw_diff_hash = pick_str('diff_sha256', None)
+    diff_sha256 = raw_diff_hash.lower() if (raw_diff_hash and _HEX64_RE.match(raw_diff_hash)) else sha256_hex(diff or '')
+    out_cmd = pick_str('test_command', test_command)
+    safe_cmd = display_text(out_cmd, 512) if out_cmd is not None else None
+    out_bill = pick_str('bill_id', bill_id)
+    safe_bill = display_text(out_bill, 128) if out_bill is not None else None
+    raw_sandbox = pick_str('sandbox_mode', None)
+    sandbox_mode = display_text(raw_sandbox, 40) if raw_sandbox is not None else None
+
+    def _safe_exit(val):
+        return val if _is_int(val) and -_SAFE_INT_MAX <= val <= _SAFE_INT_MAX else None
+
+    fb_exit = _safe_exit(p.get('fail_before_exit'))
+    if fb_exit is None and _is_obj(p.get('fail_before')):
+        fb_exit = _safe_exit(p['fail_before'].get('exit_code'))
+    pa_exit = _safe_exit(p.get('pass_after_exit'))
+    if pa_exit is None and _is_obj(p.get('pass_after')):
+        pa_exit = _safe_exit(p['pass_after'].get('exit_code'))
+    raw_obs = pick_str('observation_id', None)
+    obs_id = raw_obs if (raw_obs and _WORK_OBS_ID_RE.match(raw_obs)) else None
+    enc_id = quote(proof_id, safe="-_.!~*'()") if proof_id else ''
+    default_proof_url = ('%s/patch-proofs/%s' % (origin, enc_id) if proof_id
+                         else ('%s/tx/%s' % (origin, obs_id) if obs_id else '%s/%s' % (origin, repo)))
+    raw_pu = p.get('proof_url') if p.get('proof_url') is not None else top.get('proof_url')
+    proof_url = _safe_badge_url(raw_pu, default_proof_url)
+    default_poll_url = ('%s/pilot/v1/gitbills/patch-proofs/%s' % (origin, enc_id)) if proof_id else None
+    raw_poll = p.get('poll_url') if p.get('poll_url') is not None else top.get('poll_url')
+    poll_url = raw_poll if (isinstance(raw_poll, str) and _SAFE_BADGE_URL_RE.match(raw_poll)) else default_poll_url
+    if fb_exit is not None or pa_exit is not None:
+        fb_txt = 'not run' if fb_exit is None else ('exit %d' % fb_exit)
+        pa_txt = 'not run' if pa_exit is None else ('exit %d' % pa_exit)
+        exits = ' | Fail-before `%s` -> Pass-after `%s`' % (fb_txt, pa_txt)
+    else:
+        exits = ''
+    base_bit = (' on base `%s`' % out_base[:12]) if out_base else ''
+    id_bit = (' (`%s`)' % proof_id) if proof_id else ''
+    default_md = '**GitBills Patch Proof (`%s`):** `%s` for `%s`%s%s%s | [Proof](%s)' % (
+        PATCH_PROOF_PROTOCOL, verdict.upper(), repo, base_bit, id_bit, exits, proof_url,
+    )
+    server_md = pick_str('markdown_receipt', None)
+    markdown_receipt = server_md if server_md is not None else default_md
+    return {
+        'protocol': PATCH_PROOF_PROTOCOL,
+        'ok': True,
+        'proof_id': proof_id,
+        'status': status,
+        'verdict': verdict,
+        'repo': repo,
+        'base_sha': out_base,
+        'diff_sha256': diff_sha256,
+        'test_command': safe_cmd,
+        'bill_id': safe_bill,
+        'wait_seconds': wait_seconds,
+        'sandbox_mode': sandbox_mode,
+        'fail_before_exit': fb_exit,
+        'pass_after_exit': pa_exit,
+        'observation_id': obs_id,
+        'proof_url': proof_url,
+        'poll_url': poll_url,
+        'markdown_receipt': markdown_receipt,
+    }
+
+
+def prove_patch(repo=None, diff=None, base_sha=None, test_command=None, bill_id=None, wait_seconds=25,
+                origin: str = DEFAULT_ORIGIN, request=None, opener=None) -> dict:
+    """Submit a unified diff for pre-PR counterfactual sandbox proving via POST ${origin}/pilot/v1/gitbills/patch-proofs."""
+    slug = clean_repo(repo)
+    if not isinstance(diff, str) or js_trim(diff) == '' or '\0' in diff or has_lone_surrogate(diff):
+        fail('invalid_diff', 'diff must be a non-empty unified diff string.')
+    if len(diff.encode('utf-8')) > MAX_PATCH_DIFF_BYTES:
+        fail('diff_too_large', 'diff must be at most %d UTF-8 bytes.' % MAX_PATCH_DIFF_BYTES)
+    clean_base = None if base_sha is None else clean_sha(base_sha)
+    clean_cmd = clean_patch_test_command(test_command)
+    clean_bill = clean_patch_bill_id(bill_id)
+    if isinstance(wait_seconds, bool) or not isinstance(wait_seconds, int) or wait_seconds < 0 or wait_seconds > 35:
+        fail('invalid_field', 'wait_seconds must be an integer from 0 to 35.')
+    base = clean_origin(origin)
+    payload = {'repo': slug, 'diff': diff}
+    if clean_base is not None:
+        payload['base_sha'] = clean_base
+    if clean_cmd is not None:
+        payload['test_command'] = clean_cmd
+    if clean_bill is not None:
+        payload['bill_id'] = clean_bill
+    payload['wait_seconds'] = wait_seconds
+    url = '%s/pilot/v1/gitbills/patch-proofs' % base
+    timeout_s = max(15, wait_seconds + 15)
+    req_fn = request or request_json
+    r = req_fn(
+        url,
+        method='POST',
+        body=json.dumps(payload, separators=(',', ':')),
+        headers={'content-type': 'application/json'},
+        timeout_s=timeout_s,
+        opener=opener,
+    )
+    if r['status'] < 200 or r['status'] >= 300:
+        _http_fail(r['status'], urlsplit(url).netloc, 'prove-patch')
+    if not _is_obj(r['json']):
+        fail('invalid_response', 'gitbills.com answered without a JSON object.')
+    return normalize_patch_proof(
+        r['json'], slug, diff, clean_base, clean_cmd, clean_bill, wait_seconds, base, r['status'],
+    )
+
+
+def format_patch_proof_terminal(r) -> str:
+    """Terminal summary for a counterfactual patch proof (src/remote.js formatPatchProofTerminal)."""
+    lines = [
+        'GitBills patch proof: %s (%s, %s)' % (r['repo'], r['verdict'], r['status']),
+        '  Proof ID: %s' % (r['proof_id'] or 'pending'),
+        '  Diff SHA-256: %s' % r['diff_sha256'],
+    ]
+    if r.get('base_sha'):
+        lines.append('  Base commit: %s' % r['base_sha'])
+    if r.get('test_command'):
+        lines.append('  Test command: %s' % r['test_command'])
+    if r.get('fail_before_exit') is not None or r.get('pass_after_exit') is not None:
+        fb = 'not run' if r.get('fail_before_exit') is None else ('exit %d' % r['fail_before_exit'])
+        pa = 'not run' if r.get('pass_after_exit') is None else ('exit %d' % r['pass_after_exit'])
+        lines.append('  Execution: fail-before %s -> pass-after %s' % (fb, pa))
+    if r.get('bill_id'):
+        lines.append('  Bill ID: %s' % r['bill_id'])
+    if r.get('observation_id'):
+        lines.append('  Observation: %s' % r['observation_id'])
+    lines.append('  Proof URL: %s' % r['proof_url'])
+    return '\n'.join(lines)
+
+
+def format_patch_proof_markdown(r) -> str:
+    """Markdown receipt for a counterfactual patch proof (src/remote.js formatPatchProofMarkdown)."""
+    md = r.get('markdown_receipt')
+    return md if isinstance(md, str) else ''
+
+
+provePatch = prove_patch
+normalizePatchProof = normalize_patch_proof
+formatPatchProofTerminal = format_patch_proof_terminal
+formatPatchProofMarkdown = format_patch_proof_markdown
 
 
 def remote_options(env) -> dict:

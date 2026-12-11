@@ -8,7 +8,8 @@ from .policy import (POLICY_BLOCK, POLICY_HEADING, POLICY_PROTOCOL, append_polic
                      format_policy_terminal, has_linked_issue, matches_protected, parse_policy)
 
 hasLinkedIssue = has_linked_issue
-from .prove import PROOF_PROTOCOL, classify_proof_files, format_proof_terminal, prove_checkout, prove_pull_request
+from .prove import (PROOF_PROTOCOL, classify_proof_files, detectProveCommand, detect_prove_command, format_proof_terminal,
+                    isZeroTestsOutput, is_zero_tests_output, prove_checkout, prove_pull_request)
 
 provePullRequest = prove_pull_request
 from .hook import (HOOK_MARKER, HOOK_PROTOCOL, HOOK_TYPES, format_hook_terminal, hook_status, install_hook,
@@ -218,10 +219,10 @@ from .init_repo import (INIT_CHECKOUT_ACTION_REF, INIT_DEFAULT_ACTION_LABEL, INI
                         INIT_MCP_URL, INIT_PROTOCOL, build_init_files, clean_init_action_sha,
                         clean_init_repo_slug, detect_repo_slug_from_git_config, format_init_markdown,
                         format_init_terminal, init_repository)
-from .remote import (PASSPORT_PROTOCOL, POST_BOUNTY_ECOSYSTEMS, POST_BOUNTY_PROTOCOL, SELF_VOUCH_PROTOCOL, SUBMIT_WORK_PROTOCOL, WORK_PROTOCOL, breaker_health, clean_bounty_cmd, clean_bounty_credits, clean_bounty_ecosystem, clean_clearing_tx, clean_issue_url, clean_self_vouch_handle, clean_work_bill_id, clean_work_observation_id, clean_work_pr_ref, clean_work_summary, fetch_passport, fetch_receipt, fetch_remote_policy,
-                     fetch_standing, fetch_triage, fetch_work, format_passport_markdown, format_passport_terminal, format_self_vouch_terminal,
-                     format_posted_bounty_terminal, format_submitted_work_markdown, format_submitted_work_terminal, format_work_markdown, format_work_terminal, normalize_passport, normalize_posted_bounty, normalize_receipt, normalize_self_vouch, normalize_standing,
-                     normalize_submitted_work, normalize_triage, normalize_work, post_bounty, post_self_vouch, standing_tier, submit_work)
+from .remote import (MAX_PATCH_DIFF_BYTES, PASSPORT_PROTOCOL, PATCH_PROOF_PROTOCOL, POST_BOUNTY_ECOSYSTEMS, POST_BOUNTY_PROTOCOL, SELF_VOUCH_PROTOCOL, SUBMIT_WORK_PROTOCOL, WORK_PROTOCOL, breaker_health, clean_bounty_cmd, clean_bounty_credits, clean_bounty_ecosystem, clean_clearing_tx, clean_issue_url, clean_patch_bill_id, clean_patch_test_command, clean_self_vouch_handle, clean_work_bill_id, clean_work_observation_id, clean_work_pr_ref, clean_work_summary, fetch_passport, fetch_receipt, fetch_remote_policy,
+                     fetch_standing, fetch_triage, fetch_work, formatPatchProofMarkdown, formatPatchProofTerminal, format_passport_markdown, format_passport_terminal, format_patch_proof_markdown, format_patch_proof_terminal, format_self_vouch_terminal,
+                     format_posted_bounty_terminal, format_submitted_work_markdown, format_submitted_work_terminal, format_work_markdown, format_work_terminal, normalizePatchProof, normalize_passport, normalize_patch_proof, normalize_posted_bounty, normalize_receipt, normalize_self_vouch, normalize_standing,
+                     normalize_submitted_work, normalize_triage, normalize_work, post_bounty, post_self_vouch, provePatch, prove_patch, standing_tier, submit_work)
 from .scan import REMEDIATIONS, RULE_IDS, RULES, looks_fake_secret, scan_diff
 from .slop import SLOP_POINTS, SLOP_THRESHOLD, detect_control_char_artifacts, evaluate_slop
 
@@ -234,7 +235,8 @@ from .vouch import (clean_login, clean_repo, clean_sha, lookup_vouched_td, parse
 __version__ = VERSION
 __all__ = [
     'MAX_DIFF_BYTES', 'is_unsafe_path', 'parse_diff', 'collect_git_diff', 'detect_github_repo', 'find_executable',
-    'preflight_checkout', 'safe_read_file', 'PROOF_PROTOCOL', 'classify_proof_files', 'format_proof_terminal',
+    'preflight_checkout', 'safe_read_file', 'PROOF_PROTOCOL', 'classify_proof_files', 'detectProveCommand',
+    'detect_prove_command', 'format_proof_terminal', 'isZeroTestsOutput', 'is_zero_tests_output',
     'prove_checkout', 'prove_pull_request', 'provePullRequest',
     'HOOK_MARKER', 'HOOK_PROTOCOL', 'HOOK_TYPES', 'format_hook_terminal', 'hook_status', 'install_hook',
     'render_hook_script', 'resolve_hooks_dir', 'uninstall_hook',
@@ -384,7 +386,7 @@ __all__ = [
     'INIT_CHECKOUT_ACTION_REF', 'INIT_DEFAULT_ACTION_LABEL', 'INIT_DEFAULT_ACTION_SHA', 'INIT_MCP_URL',
     'INIT_PROTOCOL', 'build_init_files', 'clean_init_action_sha', 'clean_init_repo_slug',
     'detect_repo_slug_from_git_config', 'format_init_markdown', 'format_init_terminal', 'init_repository',
-    'PASSPORT_PROTOCOL', 'POST_BOUNTY_ECOSYSTEMS', 'POST_BOUNTY_PROTOCOL', 'SELF_VOUCH_PROTOCOL', 'SUBMIT_WORK_PROTOCOL', 'WORK_PROTOCOL', 'clean_bounty_cmd', 'clean_bounty_credits', 'clean_bounty_ecosystem', 'clean_clearing_tx', 'clean_issue_url', 'clean_self_vouch_handle', 'clean_work_bill_id', 'clean_work_observation_id', 'clean_work_pr_ref', 'clean_work_summary', 'fetch_passport', 'format_posted_bounty_terminal', 'format_self_vouch_terminal', 'format_submitted_work_markdown', 'format_submitted_work_terminal', 'normalize_posted_bounty', 'normalize_self_vouch', 'normalize_submitted_work', 'post_bounty', 'post_self_vouch', 'submit_work', 'fetch_standing', 'fetch_triage', 'fetch_work', 'format_passport_markdown',
+    'MAX_PATCH_DIFF_BYTES', 'PASSPORT_PROTOCOL', 'PATCH_PROOF_PROTOCOL', 'POST_BOUNTY_ECOSYSTEMS', 'POST_BOUNTY_PROTOCOL', 'SELF_VOUCH_PROTOCOL', 'SUBMIT_WORK_PROTOCOL', 'WORK_PROTOCOL', 'clean_bounty_cmd', 'clean_bounty_credits', 'clean_bounty_ecosystem', 'clean_clearing_tx', 'clean_issue_url', 'clean_patch_bill_id', 'clean_patch_test_command', 'clean_self_vouch_handle', 'clean_work_bill_id', 'clean_work_observation_id', 'clean_work_pr_ref', 'clean_work_summary', 'fetch_passport', 'formatPatchProofMarkdown', 'formatPatchProofTerminal', 'format_patch_proof_markdown', 'format_patch_proof_terminal', 'format_posted_bounty_terminal', 'format_self_vouch_terminal', 'format_submitted_work_markdown', 'format_submitted_work_terminal', 'normalizePatchProof', 'normalize_patch_proof', 'normalize_posted_bounty', 'normalize_self_vouch', 'normalize_submitted_work', 'post_bounty', 'post_self_vouch', 'provePatch', 'prove_patch', 'submit_work', 'fetch_standing', 'fetch_triage', 'fetch_work', 'format_passport_markdown',
     'format_passport_terminal', 'format_work_markdown', 'format_work_terminal', 'normalize_passport', 'normalize_receipt', 'normalize_standing', 'normalize_triage', 'normalize_work', 'standing_tier', 'REMEDIATIONS',
     'RULE_IDS', 'RULES', 'looks_fake_secret', 'scan_diff', 'SLOP_POINTS', 'SLOP_THRESHOLD',
     'detect_control_char_artifacts', 'detectControlCharArtifacts', 'evaluate_slop',

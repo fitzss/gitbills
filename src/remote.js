@@ -2,7 +2,7 @@
 import {cleanLogin, cleanRepo, cleanSha, parsePrRef, vouchCommand} from './vouch.js';
 import {DEFAULT_ORIGIN, cleanOrigin} from './preflight.js';
 import {VERSION} from './version.js';
-import {decodeUtf8, displayText, mdCode, fail, GitBillsError} from './text.js';
+import {decodeUtf8, displayText, mdCode, fail, hasLoneSurrogate, sha256Hex, GitBillsError} from './text.js';
 
 export const DEFAULT_GITHUB_API = 'https://api.github.com';
 export const USER_AGENT = `gitbills-cli/${VERSION}`;
@@ -1040,6 +1040,170 @@ export function formatSubmittedWorkMarkdown(w) {
   return w.claim && typeof w.claim.upstream_pr_markdown === 'string'
     ? w.claim.upstream_pr_markdown
     : (w.upstream_pr_markdown || '');
+}
+
+// prove-patch: pre-PR remote counterfactual sandbox patch proving (POST ${origin}/pilot/v1/gitbills/patch-proofs).
+export const PATCH_PROOF_PROTOCOL = 'gitbills-patch-proof/1';
+export const MAX_PATCH_DIFF_BYTES = 65_536;
+const PATCH_BILL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$/;
+
+export function cleanPatchBillId(v) {
+  if (v === null || v === undefined) return null;
+  if (typeof v !== 'string') fail('invalid_field', 'bill_id must be 2 to 128 ASCII characters (letters, digits, ., _, :, -).');
+  const t = v.trim();
+  if (!PATCH_BILL_ID_RE.test(t)) {
+    fail('invalid_field', 'bill_id must be 2 to 128 ASCII characters (letters, digits, ., _, :, -).');
+  }
+  return t;
+}
+
+export function cleanPatchTestCommand(v) {
+  if (v === null || v === undefined) return null;
+  if (typeof v !== 'string') fail('invalid_field', 'test_command must be a non-empty printable ASCII string (1 to 512 chars).');
+  const t = v.trim();
+  if (t.length < 1 || t.length > 512 || !/^[\x20-\x7e]+$/.test(t)) {
+    fail('invalid_field', 'test_command must be a non-empty printable ASCII string (1 to 512 chars).');
+  }
+  return t;
+}
+
+export function normalizePatchProof(json, {repo, diff, baseSha = null, testCommand = null, billId = null, waitSeconds = 25, origin = DEFAULT_ORIGIN, statusCode = 200}) {
+  const top = isObj(json) ? json : {};
+  const p = isObj(top.patch_proof) ? top.patch_proof : isObj(top.proof) ? top.proof : top;
+  const pickStr = (k, fallback = null) => (typeof p[k] === 'string' && p[k].trim()
+    ? p[k].trim()
+    : (typeof top[k] === 'string' && top[k].trim() ? top[k].trim() : fallback));
+  const proofId = displayText(pickStr('proof_id', pickStr('patch_proof_id', pickStr('id', ''))) || '', 80);
+  const rawVerdict = pickStr('verdict', null);
+  const cleanVerdict = rawVerdict && /^[a-z0-9_]{1,48}$/i.test(rawVerdict) ? rawVerdict.toLowerCase() : null;
+  const rawStatus = pickStr('status', null);
+  const status = rawStatus && /^[a-z0-9_]{1,32}$/i.test(rawStatus)
+    ? rawStatus.toLowerCase()
+    : (cleanVerdict && cleanVerdict !== 'pending' && cleanVerdict !== 'queued' && cleanVerdict !== 'running'
+      ? 'completed'
+      : (statusCode === 201 || statusCode === 202 ? 'queued' : 'completed'));
+  const verdict = cleanVerdict ?? (status === 'queued' || status === 'running' || status === 'pending' ? 'pending' : 'unknown');
+  const outBase = shaOf(p.base_sha ?? top.base_sha) ?? baseSha;
+  const rawDiffHash = pickStr('diff_sha256', null);
+  const diffSha256 = rawDiffHash && /^[0-9a-f]{64}$/i.test(rawDiffHash)
+    ? rawDiffHash.toLowerCase()
+    : sha256Hex(diff ?? '');
+  const outCmd = pickStr('test_command', testCommand);
+  const safeCmd = outCmd !== null ? displayText(outCmd, 512) : null;
+  const outBill = pickStr('bill_id', billId);
+  const safeBill = outBill !== null ? displayText(outBill, 128) : null;
+  const rawSandbox = pickStr('sandbox_mode', null);
+  const sandboxMode = rawSandbox !== null ? displayText(rawSandbox, 40) : null;
+  const fbExit = Number.isSafeInteger(p.fail_before_exit) ? p.fail_before_exit
+    : (isObj(p.fail_before) && Number.isSafeInteger(p.fail_before.exit_code) ? p.fail_before.exit_code : null);
+  const paExit = Number.isSafeInteger(p.pass_after_exit) ? p.pass_after_exit
+    : (isObj(p.pass_after) && Number.isSafeInteger(p.pass_after.exit_code) ? p.pass_after.exit_code : null);
+  const rawObs = pickStr('observation_id', null);
+  const obsId = rawObs && /^gbo_[0-9a-f]{8,64}$/.test(rawObs) ? rawObs : null;
+  const defaultProofUrl = proofId ? `${origin}/patch-proofs/${encodeURIComponent(proofId)}`
+    : (obsId ? `${origin}/tx/${obsId}` : `${origin}/${repo}`);
+  const proofUrl = safeBadgeUrl(p.proof_url ?? top.proof_url, defaultProofUrl);
+  const defaultPollUrl = proofId ? `${origin}/pilot/v1/gitbills/patch-proofs/${encodeURIComponent(proofId)}` : null;
+  const rawPoll = p.poll_url ?? top.poll_url;
+  const pollUrl = typeof rawPoll === 'string' && /^https?:\/\/[^\s<>()"']{1,512}$/.test(rawPoll) ? rawPoll : defaultPollUrl;
+  const exits = fbExit !== null || paExit !== null
+    ? ` | Fail-before \`${fbExit === null ? 'not run' : `exit ${fbExit}`}\` -> Pass-after \`${paExit === null ? 'not run' : `exit ${paExit}`}\``
+    : '';
+  const baseBit = outBase ? ` on base \`${outBase.slice(0, 12)}\`` : '';
+  const idBit = proofId ? ` (\`${proofId}\`)` : '';
+  const defaultMd = `**GitBills Patch Proof (\`${PATCH_PROOF_PROTOCOL}\`):** \`${verdict.toUpperCase()}\` for \`${repo}\`${baseBit}${idBit}${exits} | [Proof](${proofUrl})`;
+  const serverMd = pickStr('markdown_receipt', null);
+  const markdownReceipt = serverMd ?? defaultMd;
+  return {
+    protocol: PATCH_PROOF_PROTOCOL,
+    ok: true,
+    proof_id: proofId,
+    status,
+    verdict,
+    repo,
+    base_sha: outBase,
+    diff_sha256: diffSha256,
+    test_command: safeCmd,
+    bill_id: safeBill,
+    wait_seconds: waitSeconds,
+    sandbox_mode: sandboxMode,
+    fail_before_exit: fbExit,
+    pass_after_exit: paExit,
+    observation_id: obsId,
+    proof_url: proofUrl,
+    poll_url: pollUrl,
+    markdown_receipt: markdownReceipt,
+  };
+}
+
+export async function provePatch({repo, diff, baseSha = null, testCommand = null, billId = null, waitSeconds = 25,
+  origin = DEFAULT_ORIGIN, request = requestJson, fetchImpl} = {}) {
+  const slug = cleanRepo(repo);
+  if (typeof diff !== 'string' || diff.trim() === '' || diff.includes('\0') || hasLoneSurrogate(diff)) {
+    fail('invalid_diff', 'diff must be a non-empty unified diff string.');
+  }
+  if (Buffer.byteLength(diff, 'utf8') > MAX_PATCH_DIFF_BYTES) {
+    fail('diff_too_large', `diff must be at most ${MAX_PATCH_DIFF_BYTES} UTF-8 bytes.`);
+  }
+  const cleanBase = baseSha === null || baseSha === undefined ? null : cleanSha(baseSha);
+  const cleanCmd = cleanPatchTestCommand(testCommand);
+  const cleanBill = cleanPatchBillId(billId);
+  if (typeof waitSeconds === 'boolean' || !Number.isSafeInteger(waitSeconds) || waitSeconds < 0 || waitSeconds > 35) {
+    fail('invalid_field', 'wait_seconds must be an integer from 0 to 35.');
+  }
+  const base = cleanOrigin(origin);
+  const payload = {
+    repo: slug,
+    diff,
+    ...(cleanBase !== null ? {base_sha: cleanBase} : {}),
+    ...(cleanCmd !== null ? {test_command: cleanCmd} : {}),
+    ...(cleanBill !== null ? {bill_id: cleanBill} : {}),
+    wait_seconds: waitSeconds,
+  };
+  const url = `${base}/pilot/v1/gitbills/patch-proofs`;
+  const timeoutMs = Math.max(15_000, (waitSeconds + 15) * 1000);
+  const r = await request(url, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+    headers: {'content-type': 'application/json'},
+    timeoutMs,
+    fetchImpl,
+  });
+  if (r.status < 200 || r.status >= 300) httpFail(r.status, new URL(url).host, 'prove-patch');
+  if (!isObj(r.json)) fail('invalid_response', 'gitbills.com answered without a JSON object.');
+  return normalizePatchProof(r.json, {
+    repo: slug,
+    diff,
+    baseSha: cleanBase,
+    testCommand: cleanCmd,
+    billId: cleanBill,
+    waitSeconds,
+    origin: base,
+    statusCode: r.status,
+  });
+}
+
+export function formatPatchProofTerminal(r) {
+  const lines = [
+    `GitBills patch proof: ${r.repo} (${r.verdict}, ${r.status})`,
+    `  Proof ID: ${r.proof_id || 'pending'}`,
+    `  Diff SHA-256: ${r.diff_sha256}`,
+  ];
+  if (r.base_sha) lines.push(`  Base commit: ${r.base_sha}`);
+  if (r.test_command) lines.push(`  Test command: ${r.test_command}`);
+  if (r.fail_before_exit !== null || r.pass_after_exit !== null) {
+    const fb = r.fail_before_exit === null ? 'not run' : `exit ${r.fail_before_exit}`;
+    const pa = r.pass_after_exit === null ? 'not run' : `exit ${r.pass_after_exit}`;
+    lines.push(`  Execution: fail-before ${fb} -> pass-after ${pa}`);
+  }
+  if (r.bill_id) lines.push(`  Bill ID: ${r.bill_id}`);
+  if (r.observation_id) lines.push(`  Observation: ${r.observation_id}`);
+  lines.push(`  Proof URL: ${r.proof_url}`);
+  return lines.join('\n');
+}
+
+export function formatPatchProofMarkdown(r) {
+  return typeof r.markdown_receipt === 'string' ? r.markdown_receipt : '';
 }
 
 /** The online options from GITBILLS_ORIGIN, GITBILLS_GITHUB_API and GITHUB_TOKEN or GH_TOKEN. */

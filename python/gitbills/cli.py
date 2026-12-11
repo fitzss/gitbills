@@ -59,15 +59,15 @@ from .local import (READ_ERRORS, collect_git_diff, detect_github_repo, find_exec
 from .policy import POLICY_BLOCK, POLICY_PROTOCOL, append_policy_block, format_policy_terminal, parse_policy
 from .mcp import MCP_TOOLSETS, serve_mcp
 from .init_repo import format_init_markdown, format_init_terminal, init_repository
-from .prove import format_proof_terminal, prove_checkout
+from .prove import detect_prove_command, format_proof_terminal, prove_checkout
 from .hook import format_hook_terminal, hook_status, install_hook, uninstall_hook
 from .preflight import MAX_BODY_CHARS, clean_origin, evaluate_preflight, format_preflight_terminal, render_agent_rule
 from .junit import format_preflight_junit
 from .sarif import serialize_preflight_sarif
-from .remote import (clean_bounty_cmd, clean_bounty_credits, clean_bounty_ecosystem, clean_clearing_tx, clean_issue_url, clean_self_vouch_handle, clean_work_bill_id, clean_work_observation_id, clean_work_pr_ref, clean_work_summary, fetch_passport, fetch_receipt, fetch_remote_policy, fetch_standing, fetch_triage, fetch_work, fill_head_shas,
-                     format_passport_markdown, format_passport_terminal, format_posted_bounty_terminal, format_receipt_markdown, format_self_vouch_terminal, format_submitted_work_markdown, format_submitted_work_terminal, format_work_markdown, format_work_terminal, post_bounty, post_self_vouch, submit_work,
+from .remote import (MAX_PATCH_DIFF_BYTES, clean_bounty_cmd, clean_bounty_credits, clean_bounty_ecosystem, clean_clearing_tx, clean_issue_url, clean_patch_bill_id, clean_patch_test_command, clean_self_vouch_handle, clean_work_bill_id, clean_work_observation_id, clean_work_pr_ref, clean_work_summary, fetch_passport, fetch_receipt, fetch_remote_policy, fetch_standing, fetch_triage, fetch_work, fill_head_shas,
+                     format_passport_markdown, format_passport_terminal, format_patch_proof_markdown, format_patch_proof_terminal, format_posted_bounty_terminal, format_receipt_markdown, format_self_vouch_terminal, format_submitted_work_markdown, format_submitted_work_terminal, format_work_markdown, format_work_terminal, post_bounty, post_self_vouch, prove_patch, submit_work,
                      format_receipt_terminal, format_server_policy, format_standing_markdown, format_standing_terminal,
-                     format_triage_markdown, format_triage_terminal, format_work_markdown, format_work_terminal, remote_options)
+                     format_triage_markdown, format_triage_terminal, remote_options)
 from .text import GitBillsError, ascii_json, decode_utf8, display_text, fail
 from .version import VERSION
 from .vouch import clean_login, clean_repo, clean_sha, parse_pr_ref, vouch_command
@@ -89,7 +89,8 @@ Usage:
   gitbills post-bounty ISSUE_URL [--credits N] [--cmd TEXT] [--ecosystem ECO] [--handle H] [--origin URL] [--json]
   gitbills submit-work --pr PR_URL_OR_REF --login LOGIN [--bill-id gbw_...] [--issue-url URL] [--obs gbo_...] [--sha SHA40] [--summary TEXT] [--origin URL] [--json | --markdown]
   gitbills work [--repo OWNER/REPO] [--limit N] [--origin URL] [--json | --markdown]
-  gitbills prove [--base REF] [--sandbox none|bwrap|auto] [--ro-bind DIR]... [--test-file PATH]... [--timeout SEC] [--json | --markdown] -- PROGRAM [ARGS...]
+  gitbills prove [--base REF] [--auto] [--sandbox none|bwrap|auto] [--ro-bind DIR]... [--test-file PATH]... [--timeout SEC] [--json | --markdown] [-- PROGRAM [ARGS...]]
+  gitbills prove-patch [--repo OWNER/REPO] [--diff FILE|-] [--base SHA] [--test CMD] [--bill ID] [--wait N] [--origin URL] [--json | --markdown]
   gitbills attest [run | verify <FILE|-> | list] [--pr N|OWNER/REPO#N] [--trailer] [--post] [--json] [-- PROGRAM...]
   gitbills observatory [--verdict V] [--repo OWNER/REPO] [--agent SLUG] [--ecosystem LANG] [--house H] [--limit N] [--origin URL] [--json]
   gitbills observe [run | verify <FILE|-> | list] [--sandbox none|bwrap|auto] [--ro-bind DIR]... [--pr N|OWNER/REPO#N] [--agent SLUG] [--ecosystem LANG] [--house H] [--post] [--json] [-- PROGRAM...]
@@ -147,8 +148,9 @@ Fetch a contributor's verified GitBills Credibility Passport and embeddable READ
 List open verified work / bounty bills from the GitBills work board (GET /work.json).""",
     'standing': """Usage: gitbills standing LOGIN [--json | --markdown]
 Pull requests outside LOGIN's own repositories on GitHub (merged, closed, last 7 days, tier) and the gitbills.com passport.""",
-    'prove': """Usage: gitbills prove [--base REF] [--sandbox none|bwrap|auto] [--ro-bind DIR]... [--test-file PATH]... [--timeout 1-600] [--repo R] [--json | --markdown] -- PROGRAM [ARGS...]
-In a temporary worktree (optionally isolated inside a zero-network bwrap --unshare-net kernel sandbox), the committed change's test files alone must fail on the merge base, and the change merged onto the base must pass. --test "CMD" runs a shell command instead. Exit 0: proven; 1: not proven; 2: nothing to prove.""",
+    'prove': """Usage: gitbills prove [--base REF] [--auto] [--sandbox none|bwrap|auto] [--ro-bind DIR]... [--test-file PATH]... [--timeout 1-600] [--repo R] [--json | --markdown] [-- PROGRAM [ARGS...]]
+In a temporary worktree (optionally isolated inside a zero-network bwrap --unshare-net kernel sandbox), the committed change's test files alone must fail on the merge base, and the change merged onto the base must pass. --test "CMD" runs a shell command instead; omitting both (or passing --auto) auto-detects the test runner. Exit 0: proven; 1: not proven; 2: nothing to prove.""",
+    'prove-patch': """Usage: gitbills prove-patch [--repo OWNER/REPO] [--diff FILE|-] [--base SHA] [--test CMD] [--bill ID] [--wait 0-35] [--origin URL] [--cwd DIR] [--json | --markdown]\n\nSubmit a local or working-tree unified diff to the remote GitBills zero-network sandbox for pre-PR counterfactual FAIL->PASS execution proving.""",
     'observatory': """Usage: gitbills observatory [--verdict proven|tautological_test|fix_failed] [--repo OWNER/REPO]
                                   [--agent SLUG] [--ecosystem LANG] [--house HANDLE] [--limit 1-100] [--origin URL] [--json]
 Query the live empirical sandbox execution Observatory (gitbills-observatory/1), coding agent quality leaderboard, and ecosystem breakdown on gitbills.com.""",
@@ -278,7 +280,7 @@ Exit 0: discovered, proven or claimed; 1: proof failed, missing identity or remo
 Autonomous Proof-of-Useful-Work worker (gitbills-worker-feed/1): read open Scout Bills, unchallenged attestations,
 and clearable Suffolk cycles, or run bounded local execution proofs and challenges strictly from caller-supplied test commands.
 Exit 0: fetched or completed; 1: missing identity or remote failure; 2: bad usage.""",
-    'mcp': 'Usage: gitbills mcp [--toolset core|full]   (an MCP server on standard input and output; default: core [5 tools], or full [26 tools])',
+    'mcp': 'Usage: gitbills mcp [--toolset core|full]   (an MCP server on standard input and output; default: core [5 tools], or full [27 tools])',
 }
 
 _USAGE_CODES = {'usage', 'invalid_repo', 'invalid_pr', 'invalid_login', 'invalid_sha', 'invalid_field', 'invalid_diff',
@@ -790,24 +792,108 @@ def _cmd_standing(args, ctx):
 def _cmd_prove(args, ctx):
     cut = args.index('--') if '--' in args else -1
     opts, pos = _parse_args(args if cut < 0 else args[:cut], ['--base', '--test', '--timeout', '--repo', '--sandbox'],
-                            ['--json', '--markdown'], ['--test-file', '--ro-bind'])
+                            ['--json', '--markdown', '--auto'], ['--test-file', '--ro-bind'])
     if opts.get('--help'):
         ctx['out'](HELP['prove'])
         return 0
     if pos:
         _usage('unexpected argument %s' % display_text(pos[0], 60))
     _exclusive(opts, ['--json', '--markdown'])
-    if (cut < 0) == ('--test' not in opts):
+    if cut >= 0 and '--test' in opts:
         _usage('name the test command once: -- PROGRAM [ARGS...], or --test "COMMAND"')
-    if not re.match(r'^[0-9]{1,3}\Z', opts.get('--timeout', '0'), re.ASCII):
+    if opts.get('--auto') and (cut >= 0 or '--test' in opts):
+        _usage('--auto cannot be combined with --test or -- PROGRAM')
+    raw_timeout = opts.get('--timeout', '120')
+    if not re.match(r'^[0-9]{1,3}\Z', raw_timeout, re.ASCII) or not (1 <= int(raw_timeout) <= 600):
         _usage('--timeout must be 1 to 600 seconds')
-    r = prove_checkout(ctx['cwd'], opts.get('--base'), None if cut < 0 else args[cut + 1:], opts.get('--test'), opts.get('--test-file'),
-                       int(opts.get('--timeout', '120')), opts.get('--repo'), ctx['env'],
+    shell_cmd = opts.get('--test')
+    if cut < 0 and shell_cmd is None:
+        root = find_repo_root(ctx['cwd'])
+        det = detect_prove_command(ctx['cwd'], ctx['env'])
+        if det is None and root and root != ctx['cwd']:
+            det = detect_prove_command(root, ctx['env'])
+        if det is None:
+            _usage('no test runner detected (package.json, pyproject.toml, Cargo.toml, go.mod); pass -- PROGRAM [ARGS...], or --test "COMMAND"')
+        shell_cmd = det['command']
+    r = prove_checkout(ctx['cwd'], opts.get('--base'), None if cut < 0 else args[cut + 1:], shell_cmd, opts.get('--test-file'),
+                       int(raw_timeout), opts.get('--repo'), ctx['env'],
                        sandbox=opts.get('--sandbox', 'none'), ro_binds=opts.get('--ro-bind') or ())
     ctx['out'](ascii_json(r) if opts.get('--json') else r['markdown_receipt'] if opts.get('--markdown') else format_proof_terminal(r))
     if r['verdict'] == 'no_test_changes':
         ctx['err']('gitbills prove: add a regression test, or name one with --test-file PATH')
+    elif r['verdict'] == 'no_tests_executed':
+        ctx['err']('gitbills prove: test runner executed 0 tests; pass an explicit test command')
     return r['exit_code']
+
+
+def _cmd_prove_patch(args, ctx):
+    opts, pos = _parse_args(
+        args,
+        ['--repo', '--diff', '--base', '--test', '--bill', '--wait', '--origin', '--cwd'],
+        ['--json', '--markdown'],
+    )
+    if opts.get('--help'):
+        ctx['out'](HELP['prove-patch'])
+        return 0
+    if pos:
+        _usage('prove-patch takes flags (--repo, --diff, --base, --test, --bill, --wait, --origin), not positional arguments.')
+    _exclusive(opts, ['--json', '--markdown'])
+    work = os.path.abspath(os.path.join(ctx['cwd'], opts.get('--cwd', '.')))
+    if not os.path.isdir(work):
+        _usage('--cwd is not a folder')
+    root = find_repo_root(work)
+    wait_seconds = 25
+    if '--wait' in opts:
+        if not re.match(r'^[0-9]{1,2}\Z', opts['--wait'], re.ASCII) or int(opts['--wait']) > 35:
+            _usage('--wait must be 0 to 35 seconds')
+        wait_seconds = int(opts['--wait'])
+    repo = None
+    if '--repo' in opts:
+        repo = clean_repo(opts['--repo'])
+    else:
+        try:
+            d = detect_github_repo(root)
+            repo = clean_repo(d) if d else None
+        except GitBillsError:
+            repo = None
+    if not repo:
+        _usage('could not detect repository from git remote: pass --repo OWNER/REPO')
+    base_sha = None
+    if '--diff' in opts:
+        diff = _read_input(opts['--diff'], ctx, MAX_PATCH_DIFF_BYTES, '--diff')
+        if '--base' in opts:
+            base_sha = clean_sha(opts['--base'])
+    else:
+        r = collect_git_diff(work, opts.get('--base'), ctx['env'], MAX_PATCH_DIFF_BYTES, False)
+        if 'error' in r:
+            ctx['err']('gitbills prove-patch: %s' % r['error'])
+            return 2
+        diff = r['diff']
+        if '--base' in opts and re.match(r'^[0-9a-fA-F]{40}\Z', opts['--base'], re.ASCII):
+            base_sha = opts['--base'].lower()
+        elif isinstance(r.get('base'), dict) and isinstance(r['base'].get('merge_base'), str) and re.match(r'^[0-9a-f]{40}\Z', r['base']['merge_base'], re.ASCII):
+            base_sha = r['base']['merge_base']
+    test_cmd = clean_patch_test_command(opts['--test']) if '--test' in opts else None
+    bill_id = clean_patch_bill_id(opts['--bill']) if '--bill' in opts else None
+    o = _remote_opts(ctx)
+    origin = clean_origin(opts['--origin']) if '--origin' in opts else o['origin']
+    res = prove_patch(
+        repo=repo,
+        diff=diff,
+        base_sha=base_sha,
+        test_command=test_cmd,
+        bill_id=bill_id,
+        wait_seconds=wait_seconds,
+        origin=origin,
+        opener=ctx['opener'],
+    )
+    if opts.get('--json'):
+        ctx['out'](ascii_json(res))
+    elif opts.get('--markdown'):
+        ctx['out'](format_patch_proof_markdown(res))
+    else:
+        ctx['out'](format_patch_proof_terminal(res))
+    return 0
 
 
 def _cmd_observatory(args, ctx):
@@ -2579,7 +2665,7 @@ def _cmd_mcp(args, ctx):
 
 
 _COMMANDS = {'init': _cmd_init, 'preflight': _cmd_preflight, 'policy': _cmd_policy, 'triage': _cmd_triage, 'receipt': _cmd_receipt,
-             'vouch': _cmd_vouch, 'standing': _cmd_standing, 'passport': _cmd_passport, 'self-vouch': _cmd_self_vouch, 'post-bounty': _cmd_post_bounty, 'submit-work': _cmd_submit_work, 'work': _cmd_work, 'prove': _cmd_prove, 'attest': _cmd_attest,
+             'vouch': _cmd_vouch, 'standing': _cmd_standing, 'passport': _cmd_passport, 'self-vouch': _cmd_self_vouch, 'post-bounty': _cmd_post_bounty, 'submit-work': _cmd_submit_work, 'work': _cmd_work, 'prove': _cmd_prove, 'prove-patch': _cmd_prove_patch, 'attest': _cmd_attest,
              'observatory': _cmd_observatory, 'observe': _cmd_observe, 'verify-request': _cmd_verify_request,
              'review': _cmd_review, 'house': _cmd_house, 'node': _cmd_node,
              'hook': _cmd_hook, 'id': _cmd_id, 'endorse': _cmd_endorse, 'bill': _cmd_bill, 'clear': _cmd_clear,

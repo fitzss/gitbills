@@ -3,7 +3,7 @@
 GitBills needs no API key, no credit card, and no local installation to start. Connect directly to the hosted Remote
 Streamable-HTTP MCP server at `https://gitbills.com/mcp` (quick-connect page: `https://gitbills.com/connect`,
 discovery: `https://gitbills.com/.well-known/mcp.json`, A2A Agent Card: `https://gitbills.com/.well-known/agent.json`),
-or run the local stdio MCP server (`v0.18.0`: 5 core tools by default, or `--toolset full` for all 26 tools).
+or run the local stdio MCP server (`v0.19.0`: 5 core tools by default, or `--toolset full` for all 27 tools).
 
 ## 1. Zero-install Remote MCP (Streamable-HTTP -- Recommended)
 
@@ -46,13 +46,13 @@ Hosted endpoint: `https://gitbills.com/mcp` (`transport: streamable-http`, `auth
   zero-network `bwrap` Observatory verdict (`proven` vs `tautological_test`), and emits a ready-to-paste
   `pr_receipt_markdown` badge.
 
-## 2. Local Stdio MCP (`v0.18.0`, 5 core tools by default; `--toolset full` for all 26)
+## 2. Local Stdio MCP (`v0.19.0`, 5 core tools by default; `--toolset full` for all 27)
 
 By default, `gitbills mcp` advertises 5 core tools in `tools/list` (`gitbills_preflight` offline, `gitbills_triage`,
 `gitbills_standing`, `gitbills_list_bounties`, and `gitbills_prove`). Pass `"--toolset", "full"` (or set
-`GITBILLS_MCP_TOOLSET=full`) to expose all 26 tools in `tools/list` (including `gitbills_init`, `gitbills_policy`,
+`GITBILLS_MCP_TOOLSET=full`) to expose all 27 tools in `tools/list` (including `gitbills_init`, `gitbills_prove_patch`, `gitbills_policy`,
 `gitbills_passport`, `gitbills_observatory`, `gitbills_review_request`, `gitbills_submit_review`, and federated
-verification tools); `tools/call` always accepts all 26 tools in both modes.
+verification tools); `tools/call` always accepts all 27 tools in both modes.
 
 ### Requirements (local stdio)
 
@@ -72,7 +72,7 @@ Add this entry to the client's MCP settings file (for Cline, `cline_mcp_settings
   "mcpServers": {
     "gitbills": {
       "command": "uvx",
-      "args": ["--from", "gitbills==0.18.0", "gitbills", "mcp"],
+      "args": ["--from", "gitbills==0.19.0", "gitbills", "mcp"],
       "disabled": false,
       "autoApprove": []
     }
@@ -87,7 +87,7 @@ Without `uv`, use Node:
   "mcpServers": {
     "gitbills": {
       "command": "npx",
-      "args": ["--yes", "gitbills@0.18.0", "mcp"],
+      "args": ["--yes", "gitbills@0.19.0", "mcp"],
       "disabled": false,
       "autoApprove": []
     }
@@ -95,14 +95,14 @@ Without `uv`, use Node:
 }
 ```
 
-Or pin the tagged GitHub source directly with `"args": ["--yes", "github:fitzss/gitbills#v0.18.0", "mcp"]`.
+Or pin the tagged GitHub source directly with `"args": ["--yes", "github:fitzss/gitbills#v0.19.0", "mcp"]`.
 On Windows, if the client cannot start `npx`, use `"command": "cmd"` with `"/c", "npx"` in front of the
 other arguments.
 
 ## Optional
 
 `GITHUB_TOKEN` (or `GH_TOKEN`) in the local stdio server's `env` raises GitHub's rate limits for `gitbills_triage` and
-`gitbills_standing`. Set `GITBILLS_MCP_TOOLSET=full` (or pass `"--toolset", "full"`) to list all 26 tools.
+`gitbills_standing`. Set `GITBILLS_MCP_TOOLSET=full` (or pass `"--toolset", "full"`) to list all 27 tools.
 `gitbills_preflight` and `gitbills_init` never touch the network.
 
 ## Check it

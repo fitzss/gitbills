@@ -4,8 +4,8 @@ import {VERSION} from './version.js';
 import {evaluatePreflight} from './preflight.js';
 import {parsePolicy} from './policy.js';
 import {cleanLogin, cleanRepo, parsePrRef, cleanSha} from './vouch.js';
-import {preflightCheckout} from './local.js';
-import {proveCheckout} from './prove.js';
+import {findRepoRoot, preflightCheckout} from './local.js';
+import {detectProveCommand, proveCheckout} from './prove.js';
 import {verifyEndorsementChain} from './endorse.js';
 import {fetchCredit} from './credit.js';
 import {fetchBills, fetchScoutBills} from './bill.js';
@@ -25,7 +25,7 @@ import {PEER_REVIEW_PROTOCOL, REVIEW_REQUEST_PROTOCOL, createPeerReview, createR
   verifyReviewRequest} from './review.js';
 import {fetchWorkerFeed, loadRepoCommandMap, runWorkerTick} from './worker.js';
 import {initRepository} from './init.js';
-import {remoteOptions, fetchRemotePolicy, fetchTriage, fillHeadShas, fetchStanding, fetchPassport, cleanBountyCmd, cleanBountyCredits, cleanBountyEcosystem, cleanClearingTx, cleanIssueUrl, cleanSelfVouchHandle, cleanWorkBillId, cleanWorkObservationId, cleanWorkPrRef, cleanWorkSummary, postBounty, postSelfVouch, submitWork, fetchWork} from './remote.js';
+import {remoteOptions, fetchRemotePolicy, fetchTriage, fillHeadShas, fetchStanding, fetchPassport, cleanBountyCmd, cleanBountyCredits, cleanBountyEcosystem, cleanClearingTx, cleanIssueUrl, cleanSelfVouchHandle, cleanWorkBillId, cleanWorkObservationId, cleanWorkPrRef, cleanWorkSummary, postBounty, postSelfVouch, provePatch, submitWork, fetchWork} from './remote.js';
 import {asciiJson, decodeUtf8, displayText, fail, GitBillsError} from './text.js';
 
 export const MCP_VERSIONS = Object.freeze(['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']);
@@ -59,14 +59,16 @@ export const MCP_TOOLS = [
   tool('gitbills_list_bounties', 'List open verified work / bounty bills from the GitBills work board (GET /work.json), '
     + 'optionally filtered by repo and limit.', {repo: S, limit: {type: 'integer', minimum: 1, maximum: 100, default: 25},
     origin: str('Optional GitBills server origin URL')}, null, true, true),
-  tool('gitbills_prove', 'Run command (argv, no shell) in a temporary worktree of cwd: the change\'s test files alone must fail on the merge '
+  tool('gitbills_prove', 'Run command (argv, no shell), shell_command, or auto-detected test runner in a temporary worktree of cwd: the change\'s test files alone must fail on the merge '
     + 'base, and the change merged onto the base must pass. Returns gitbills-proof/1.',
   {cwd: str('Absolute path of a git checkout'), command: {type: 'array', items: {type: 'string', minLength: 1, maxLength: 512}, minItems: 1,
-    maxItems: 32}, base: S, test_files: {type: 'array', items: S, maxItems: 64}, timeout: {type: 'integer', minimum: 1, maximum: 600,
+    maxItems: 32}, shell_command: str('Optional shell test command (omit command and shell_command to auto-detect)'),
+  auto: {type: 'boolean', description: 'Auto-detect repository test command offline when command and shell_command are omitted'},
+  base: S, test_files: {type: 'array', items: S, maxItems: 64}, timeout: {type: 'integer', minimum: 1, maximum: 600,
     default: 120}, repo: str('OWNER/REPO'),
   sandbox: {type: 'string', enum: ['none', 'bwrap', 'auto'], description: 'Optional kernel sandbox mode (none, bwrap, or auto; default none)'},
   ro_binds: {type: 'array', items: S, maxItems: 32, description: 'Optional read-only directory paths mounted inside bwrap'}},
-  ['cwd', 'command'], false, false),
+  ['cwd'], false, false),
   tool('gitbills_verify_bill', 'Verify a signed GitBill hop or multi-hop endorsement chain offline (valun-endorse/1, secp256k1 Basis '
     + 'Schnorr signatures, prev_hop_sha256 links, expiry, velocity_multiplier, and circular loop_closed set-off).',
   {hops: {type: 'array', items: {type: 'object'}, minItems: 1, maxItems: 32,
@@ -349,6 +351,15 @@ export const MCP_TOOLS = [
       force: {type: 'boolean', description: 'Overwrite existing files (default false)'},
       action_sha: str('Optional 40-hex commit SHA to pin fitzss/gitbills Action')},
     ['cwd'], false, false),
+  tool('gitbills_prove_patch', 'Submit a unified diff to the remote GitBills zero-network sandbox for pre-PR counterfactual FAIL->PASS execution proving (POST /pilot/v1/gitbills/patch-proofs).',
+    {repo: str('Target GitHub repository (OWNER/REPO)'),
+      diff: str('Unified diff patch to prove (non-empty, at most 65536 UTF-8 bytes)'),
+      base_sha: str('Optional 40-lowercase-hex base commit SHA'),
+      test_command: str('Optional explicit test command override (1..512 printable ASCII chars)'),
+      bill_id: str('Optional GitBills work/issue/scout bill ID'),
+      wait_seconds: {type: 'integer', minimum: 0, maximum: 35, default: 25, description: 'Seconds to wait synchronously for sandbox completion (0 to 35, default 25)'},
+      origin: str('Optional GitBills server origin URL')},
+    ['repo', 'diff'], true, false),
 ];
 export const MCP_CORE_TOOLS = Object.freeze(
   MCP_CORE_TOOL_NAMES.map(name => MCP_TOOLS.find(t => t.name === name)).filter(Boolean),
@@ -444,6 +455,20 @@ async function callTool(t, a, env, fetchImpl) {
       mcp: Boolean(a.mcp),
       agentsMd: Boolean(a.agents_md),
       prTemplate: Boolean(a.pr_template),
+    });
+  }
+  if (t.name === 'gitbills_prove_patch') {
+    const origin = v('origin') === null ? o.origin : cleanOrigin(v('origin'));
+    const waitSeconds = a.wait_seconds === undefined || a.wait_seconds === null ? 25 : a.wait_seconds;
+    return provePatch({
+      repo: v('repo'),
+      diff: v('diff'),
+      baseSha: v('base_sha'),
+      testCommand: v('test_command'),
+      billId: v('bill_id'),
+      waitSeconds,
+      origin,
+      fetchImpl: o.fetchImpl,
     });
   }
   if (t.name === 'gitbills_list_bounties') {
@@ -1091,7 +1116,19 @@ async function callTool(t, a, env, fetchImpl) {
     return fail('invalid_field', 'action must be review, verify or list.');
   }
   if (t.name === 'gitbills_prove') {
-    return proveCheckout({cwd: absDir(a.cwd), base: v('base'), command: v('command'), testFiles: v('test_files'), timeout: v('timeout') ?? 120,
+    const cwd = absDir(a.cwd);
+    if (a.auto !== undefined && typeof a.auto !== 'boolean') fail('invalid_field', 'auto must be a boolean.');
+    const cmd = v('command');
+    let shellCmd = v('shell_command');
+    if (a.auto === true && (cmd !== null || shellCmd !== null)) {
+      fail('invalid_field', 'auto cannot be combined with command or shell_command.');
+    }
+    if (cmd === null && shellCmd === null) {
+      const root = findRepoRoot(cwd);
+      const det = detectProveCommand(cwd, env) ?? (root && root !== cwd ? detectProveCommand(root, env) : null);
+      if (det) shellCmd = det.command;
+    }
+    return proveCheckout({cwd, base: v('base'), command: cmd, shellCommand: shellCmd, testFiles: v('test_files'), timeout: v('timeout') ?? 120,
       repo: v('repo'), env, sandbox: v('sandbox') ?? 'none', roBinds: v('ro_binds') ?? []});
   }
   if (t.name === 'gitbills_triage') {

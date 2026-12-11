@@ -62,14 +62,14 @@ test('newline JSON-RPC: initialize, notifications, ping, tools/list and protocol
     'gitbills_passport', 'gitbills_list_bounties', 'gitbills_prove', 'gitbills_verify_bill', 'gitbills_credit', 'gitbills_bills', 'gitbills_attest', 'gitbills_clear',
     'gitbills_challenge', 'gitbills_scout', 'gitbills_worker_feed', 'gitbills_par_scorecard',
     'gitbills_observatory', 'gitbills_verify_request', 'gitbills_house', 'gitbills_agent_index',
-    'gitbills_review_request', 'gitbills_submit_review', 'gitbills_self_vouch', 'gitbills_post_bounty', 'gitbills_submit_work_proof', 'gitbills_init']);
+    'gitbills_review_request', 'gitbills_submit_review', 'gitbills_self_vouch', 'gitbills_post_bounty', 'gitbills_submit_work_proof', 'gitbills_init', 'gitbills_prove_patch']);
   for (const t of r[2].result.tools) {
     assert.equal(t.inputSchema.type, 'object');
     assert.equal(t.inputSchema.additionalProperties, false);
     assert.equal(t.annotations.readOnlyHint,
       !['gitbills_prove', 'gitbills_clear', 'gitbills_challenge', 'gitbills_scout', 'gitbills_worker_feed',
         'gitbills_par_scorecard', 'gitbills_verify_request', 'gitbills_house',
-        'gitbills_review_request', 'gitbills_submit_review', 'gitbills_self_vouch', 'gitbills_post_bounty', 'gitbills_submit_work_proof', 'gitbills_init'].includes(t.name));
+        'gitbills_review_request', 'gitbills_submit_review', 'gitbills_self_vouch', 'gitbills_post_bounty', 'gitbills_submit_work_proof', 'gitbills_init', 'gitbills_prove_patch'].includes(t.name));
     assert.equal(t.annotations.destructiveHint, false);
     assert.equal(t.annotations.openWorldHint, !['gitbills_preflight', 'gitbills_prove', 'gitbills_verify_bill', 'gitbills_init'].includes(t.name));
   }
@@ -196,7 +196,7 @@ test('handleMcpMessage leaves notifications and client responses unanswered, and
   assert.equal(await handleMcpMessage({jsonrpc: '2.0', id: 1, error: {code: 1}}), null);
   assert.deepEqual(await handleMcpMessage(null), {jsonrpc: '2.0', id: null, error: {code: -32600, message: 'Invalid Request'}});
   assert.deepEqual(await handleMcpMessage({jsonrpc: '1.0', id: 1, method: 'ping'}), {jsonrpc: '2.0', id: 1, error: {code: -32600, message: 'Invalid Request'}});
-  assert.equal(MCP_TOOLS.length, 26);
+  assert.equal(MCP_TOOLS.length, 27);
 });
 
 test('gitbills_preflight with cwd checks a git checkout offline, against its base, as preflight does', {skip: !hasGit && 'git is not installed'}, async () => {
@@ -237,13 +237,13 @@ test('bin/gitbills.js mcp serves standard input until it ends, defaulting to 5 c
   assert.equal(MCP_CORE_TOOLS.length, 5);
   assert.equal(resolveMcpTools().length, 5);
   assert.equal(resolveMcpTools('core').length, 5);
-  assert.equal(resolveMcpTools('full').length, 26);
+  assert.equal(resolveMcpTools('full').length, 27);
 
   const defaultList = await handleMcpMessage({jsonrpc: '2.0', id: 1, method: 'tools/list'}, {env: {}});
   assert.deepEqual(defaultList.result.tools.map(t => t.name), [...MCP_CORE_TOOL_NAMES]);
 
   const envFullList = await handleMcpMessage({jsonrpc: '2.0', id: 1, method: 'tools/list'}, {env: {GITBILLS_MCP_TOOLSET: 'full'}});
-  assert.equal(envFullList.result.tools.length, 26);
+  assert.equal(envFullList.result.tools.length, 27);
 
   const r = await runServer(process.execPath, [path.join(ROOT, 'bin/gitbills.js'), 'mcp'], `${rpc(1, 'ping')}\n${rpc(2, 'tools/list')}\n`, process.env);
   assert.equal(r.code, 0, r.err);
@@ -254,7 +254,7 @@ test('bin/gitbills.js mcp serves standard input until it ends, defaulting to 5 c
 
   const rFull = await runServer(process.execPath, [path.join(ROOT, 'bin/gitbills.js'), 'mcp', '--toolset', 'full'], `${rpc(1, 'tools/list')}\n`, process.env);
   assert.equal(rFull.code, 0, rFull.err);
-  assert.equal(lines(rFull.out)[0].result.tools.length, 26);
+  assert.equal(lines(rFull.out)[0].result.tools.length, 27);
 
   const badErr = [];
   const badCode = await main(['mcp', '--toolset', 'bogus'], {out: () => {}, err: s => badErr.push(s), env: {}});

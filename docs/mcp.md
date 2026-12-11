@@ -7,8 +7,8 @@ byte for byte alike, and each tool answers what its command prints with `--json`
 
 By default (`--toolset core`, or `GITBILLS_MCP_TOOLSET=core`), `tools/list` exposes **5 core tools** for everyday PR
 verification, queue triage, contributor standing, and regression proofs so coding agents pay minimal context overhead.
-Pass `--toolset full` (or set `GITBILLS_MCP_TOOLSET=full`) to expose all **26 tools** in `tools/list`. For full
-backwards compatibility, `tools/call` always dispatches all 26 tools regardless of which toolset `tools/list` advertises.
+Pass `--toolset full` (or set `GITBILLS_MCP_TOOLSET=full`) to expose all **27 tools** in `tools/list`. For full
+backwards compatibility, `tools/call` always dispatches all 27 tools regardless of which toolset `tools/list` advertises.
 
 ## Default Core Toolset (`--toolset core`, 5 tools)
 
@@ -18,16 +18,17 @@ backwards compatibility, `tools/call` always dispatches all 26 tools regardless 
 | `gitbills_triage` | `repo`, `limit` (1 to 20, default 12) | gitbills.com, GitHub | `gitbills-triage/1`: four buckets, vouch commands |
 | `gitbills_standing` | `login` | GitHub search, gitbills.com | `gitbills-standing/2`: tier, merge rate, 7-day burst, passport |
 | `gitbills_list_bounties` | optional `repo`, `limit` (1 to 100, default 25), `origin` | gitbills.com | `gitbills-work/1`: open verified issues on `/work.json` |
-| `gitbills_prove` | `cwd`, `command` (argv: 1 to 32 strings), `base`, `test_files`, `timeout` (1 to 600, default 120), `repo`, `sandbox`, `ro_binds` | nothing: it runs `command` | `gitbills-proof/1`, with `markdown_receipt` |
+| `gitbills_prove` | `cwd`, optional `command` (argv: 1 to 32 strings) or `shell_command` or `auto` (auto-detects when omitted), `base`, `test_files`, `timeout` (1 to 600, default 120), `repo`, `sandbox`, `ro_binds` | nothing: it runs the test command locally | `gitbills-proof/1`, with `markdown_receipt` |
 
-## Extended Toolset (`--toolset full`, all 26 tools)
+## Extended Toolset (`--toolset full`, all 27 tools)
 
-Passing `gitbills mcp --toolset full` adds the remaining 21 repository bootstrap, policy, passport, Observatory, peer
+Passing `gitbills mcp --toolset full` adds the remaining 22 repository bootstrap, pre-PR patch proof, policy, passport, Observatory, peer
 review, and federated verification tools to `tools/list`:
 
 | Tool | Arguments | Reads | Returns |
 |---|---|---|---|
 | `gitbills_init` | `cwd`, optional `repo`, `all`, `mcp`, `agents_md`, `pr_template`, `private_repo`, `publish_proof`, `write`, `force`, `action_sha` | nothing: offline (dry-run unless `write: true`) | `gitbills-init/1`: lean `anti-tautology.yml` by default, or optional files |
+| `gitbills_prove_patch` | `repo` (`OWNER/REPO`), `diff` (<= 65536 UTF-8 bytes), optional `base_sha` (40-hex), `test_command`, `bill_id`, `wait_seconds` (0 to 35, default 25), `origin` | gitbills.com | `gitbills-patch-proof/1`: pre-PR remote counterfactual `FAIL -> PASS` patch proof |
 | `gitbills_policy` | `text` (an AGENTS.md), or `repo` (`OWNER/REPO`) | `repo`: GitHub, gitbills.com | the rules, as `gitbills policy --json` |
 | `gitbills_passport` | `login` | gitbills.com | `gitbills-passport/1`: verified Credibility Passport & SVG badge |
 | `gitbills_observatory` | `action` (`summary`, `list` or `verify`), `observation`, `verdict`, `repo`, `pr`, `observer`, `agent`, `ecosystem`, `house`, `limit` | `verify`: offline; `summary` & `list`: gitbills.com | `gitbills-observatory/1` or `gitbills-observation/1` |
@@ -49,9 +50,9 @@ review, and federated verification tools to `tools/list`:
 | `gitbills_worker_feed` | `action` (`feed` or `run`), `viewer`, `repo`, `limit`, `repo_map_file`, `repo_dir`, `test_cmd`, `sandbox`, `ro_binds`, `max_verify_requests`, `clear_tick` | gitbills.com (+ local checkout on `run`) | `gitbills-worker-feed/1`: autonomous worker queue or bounded tick report |
 | `gitbills_par_scorecard` | `action` (`scorecard` or `tick`), optional `handle`, optional `network` | gitbills.com | `gitbills-par-scorecard/1` or `gitbills-clearing-tick/1` |
 
-`gitbills_prove` runs `command` without a shell, twice, in a temporary worktree of `cwd`, as `gitbills prove` does
+`gitbills_prove` runs `command` (or auto-detected test runner when omitted) twice in a temporary worktree of `cwd`, as `gitbills prove` does
 ([usage.md](usage.md#prove)): the change's test files alone must fail on the merge base, and the change merged onto the
-base must pass. It never takes a shell command.
+base must pass, refusing zero-test runs (`no_tests_executed`).
 
 With `cwd`, preflight checks the branch against its base (`base`, else upstream's, else origin's default branch) and
 reads `AGENTS.md` as the base commit holds it, exactly as `gitbills preflight` does in that folder.
@@ -82,16 +83,16 @@ mcp_servers:
 
 ## Add local stdio MCP
 
-Claude Code (local 5-tool core stdio; append `--toolset full` for all 26 tools):
+Claude Code (local 5-tool core stdio; append `--toolset full` for all 27 tools):
 
 ```sh
-claude mcp add gitbills -- uvx --from gitbills==0.18.0 gitbills mcp
+claude mcp add gitbills -- uvx --from gitbills==0.19.0 gitbills mcp
 ```
 
 Claude Desktop, Cursor, Windsurf and other `mcpServers` files:
 
 ```json
-{"mcpServers": {"gitbills": {"command": "uvx", "args": ["--from", "gitbills==0.18.0", "gitbills", "mcp"]}}}
+{"mcpServers": {"gitbills": {"command": "uvx", "args": ["--from", "gitbills==0.19.0", "gitbills", "mcp"]}}}
 ```
 
 Codex (`~/.codex/config.toml`):
@@ -99,11 +100,11 @@ Codex (`~/.codex/config.toml`):
 ```toml
 [mcp_servers.gitbills]
 command = "uvx"
-args = ["--from", "gitbills==0.18.0", "gitbills", "mcp"]
+args = ["--from", "gitbills==0.19.0", "gitbills", "mcp"]
 ```
 
-On Node, use `"command": "npx", "args": ["--yes", "github:fitzss/gitbills#v0.18.0", "mcp"]` (or `"gitbills@0.18.0"`) instead. To inspect by
-hand: `npx @modelcontextprotocol/inspector uvx --from gitbills==0.18.0 gitbills mcp`.
+On Node, use `"command": "npx", "args": ["--yes", "github:fitzss/gitbills#v0.19.0", "mcp"]` (or `"gitbills@0.19.0"`) instead. To inspect by
+hand: `npx @modelcontextprotocol/inspector uvx --from gitbills==0.19.0 gitbills mcp`.
 
 The environment works as for the CLI: `GITHUB_TOKEN` (or `GH_TOKEN`) for GitHub's higher limits (search allows 10
 requests a minute without one, and `gitbills_standing` makes three), `GITBILLS_MCP_TOOLSET` (`core` or `full`),

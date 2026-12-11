@@ -106,14 +106,14 @@ class McpTests(unittest.TestCase):
                           'gitbills_verify_bill', 'gitbills_credit', 'gitbills_bills', 'gitbills_attest', 'gitbills_clear',
                           'gitbills_challenge', 'gitbills_scout', 'gitbills_worker_feed', 'gitbills_par_scorecard',
                           'gitbills_observatory', 'gitbills_verify_request', 'gitbills_house', 'gitbills_agent_index',
-                          'gitbills_review_request', 'gitbills_submit_review', 'gitbills_self_vouch', 'gitbills_post_bounty', 'gitbills_submit_work_proof', 'gitbills_init'])
+                          'gitbills_review_request', 'gitbills_submit_review', 'gitbills_self_vouch', 'gitbills_post_bounty', 'gitbills_submit_work_proof', 'gitbills_init', 'gitbills_prove_patch'])
         for t in r[2]['result']['tools']:
             self.assertEqual((t['inputSchema']['type'], t['inputSchema']['additionalProperties']), ('object', False))
             self.assertEqual(t['annotations'], {
                 'readOnlyHint': t['name'] not in (
                     'gitbills_prove', 'gitbills_clear', 'gitbills_challenge', 'gitbills_scout',
                     'gitbills_worker_feed', 'gitbills_par_scorecard', 'gitbills_verify_request', 'gitbills_house',
-                    'gitbills_review_request', 'gitbills_submit_review', 'gitbills_self_vouch', 'gitbills_post_bounty', 'gitbills_submit_work_proof', 'gitbills_init',
+                    'gitbills_review_request', 'gitbills_submit_review', 'gitbills_self_vouch', 'gitbills_post_bounty', 'gitbills_submit_work_proof', 'gitbills_init', 'gitbills_prove_patch',
                 ),
                 'destructiveHint': False,
                 'openWorldHint': t['name'] not in ('gitbills_preflight', 'gitbills_prove', 'gitbills_verify_bill', 'gitbills_init'),
@@ -246,7 +246,7 @@ class McpTests(unittest.TestCase):
         self.assertIsNone(handle_mcp_message({'jsonrpc': '2.0', 'id': 1, 'result': {}}))
         self.assertEqual(handle_mcp_message(None), {'jsonrpc': '2.0', 'id': None, 'error': {'code': -32600, 'message': 'Invalid Request'}})
         self.assertEqual(handle_mcp_message({'jsonrpc': '1.0', 'id': 1, 'method': 'ping'})['error']['code'], -32600)
-        self.assertEqual(len(MCP_TOOLS), 26)
+        self.assertEqual(len(MCP_TOOLS), 27)
 
     @unittest.skipUnless(shutil.which('git'), 'git is not installed')
     def test_preflight_a_git_checkout_against_its_base(self):
@@ -289,12 +289,12 @@ class McpTests(unittest.TestCase):
         self.assertEqual(len(MCP_CORE_TOOLS), 5)
         self.assertEqual(len(resolve_mcp_tools()), 5)
         self.assertEqual(len(resolve_mcp_tools('core')), 5)
-        self.assertEqual(len(resolve_mcp_tools('full')), 26)
+        self.assertEqual(len(resolve_mcp_tools('full')), 27)
 
         default_list = handle_mcp_message({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'}, env={})
         self.assertEqual([t['name'] for t in default_list['result']['tools']], list(MCP_CORE_TOOL_NAMES))
         env_full_list = handle_mcp_message({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'}, env={'GITBILLS_MCP_TOOLSET': 'full'})
-        self.assertEqual(len(env_full_list['result']['tools']), 26)
+        self.assertEqual(len(env_full_list['result']['tools']), 27)
 
         env = dict(os.environ, PYTHONPATH=str(ROOT / 'python'))
         p = subprocess.run([sys.executable, '-B', '-m', 'gitbills', 'mcp'], input=(rpc(1, 'ping') + '\n' + rpc(2, 'tools/list') + '\n').encode(),
@@ -309,7 +309,7 @@ class McpTests(unittest.TestCase):
                                 input=(rpc(1, 'tools/list') + '\n').encode(),
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, timeout=60, check=False)
         self.assertEqual(p_full.returncode, 0, p_full.stderr)
-        self.assertEqual(len(lines(p_full.stdout.decode('ascii'))[0]['result']['tools']), 26)
+        self.assertEqual(len(lines(p_full.stdout.decode('ascii'))[0]['result']['tools']), 27)
 
         errs = []
         rc_bad = main(['mcp', '--toolset', 'bogus'], out=lambda s: None, err=errs.append, env={})

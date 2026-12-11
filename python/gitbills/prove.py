@@ -47,6 +47,16 @@ _WIN = sys.platform == 'win32'
 _A = re.ASCII
 _TEST_DIR_RE = re.compile(r'(?:^|/)(?:tests?|__tests__|specs?|mdtest|testdata|benches)/', re.I | _A)
 _TEST_NAME_RE = re.compile(r'[._-](?:tests?|specs?)\.[A-Za-z0-9]+\Z|^test_[^/]+\.[A-Za-z0-9]+\Z', re.I | _A)
+_ZERO_PYTEST_RE = re.compile(r'\bcollected 0 items\b|\bno tests ran in\b', re.I | _A)
+_ZERO_UNITTEST_RE = re.compile(r'\bRan 0 tests in\b', re.I | _A)
+_ZERO_NODE_RE = re.compile(r'(?:^|\n)(?:\u2139|\[U\+2139\]|#|[ \t])*tests 0(?:\b|[ \t\r\n]|$)', re.I | _A)
+_ZERO_GO_WARN_RE = re.compile(r'testing:[ \t]+warning:[ \t]+no tests to run', re.I | _A)
+_ZERO_GO_NOFILES_RE = re.compile(r'\[no test files\]|\[no tests to run\]', re.I | _A)
+_GO_REAL_OK_RE = re.compile(r'^ok[ \t]+\S+[ \t]+(?:[0-9]|\(cached\))', re.I | _A)
+_ZERO_CARGO_RE = re.compile(r'\brunning 0 tests\b', re.I | _A)
+_NONZERO_CARGO_RE = re.compile(r'\brunning [1-9][0-9]* tests?\b', re.I | _A)
+_PY_TEST_FILE_RE = re.compile(r'^test_.*\.py\Z|_test\.py\Z', re.I | _A)
+_NO_TEST_SPECIFIED_RE = re.compile(r'no test specified', re.I | _A)
 _SECRET_RES = [re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)', _A)] + [
     re.compile(r['pattern'].replace('(?:^|[^', '(?<![', 1), _A | (re.I if 'i' in r['flags'] else 0))
     for r in RULES if r['rule'] == 'secret_leak']
@@ -64,6 +74,91 @@ def classify_proof_files(paths, test_files=None):
             return p in test_files
         return bool(_TEST_DIR_RE.search(p) or _TEST_NAME_RE.search(p.split('/')[-1]))
     return {'test_files': [p for p in paths if is_test(p)], 'impl_files': [p for p in paths if not is_test(p)]}
+
+
+def is_zero_tests_output(excerpt, exit_code=None) -> bool:
+    """Detect explicit zero-test framework banners (pytest, unittest, node --test, go test, cargo test)."""
+    if not isinstance(excerpt, str) or not excerpt:
+        return False
+    if _ZERO_PYTEST_RE.search(excerpt):
+        return True
+    if _ZERO_UNITTEST_RE.search(excerpt):
+        return True
+    if _ZERO_NODE_RE.search(excerpt):
+        return True
+    if _ZERO_GO_WARN_RE.search(excerpt):
+        return True
+    if _ZERO_GO_NOFILES_RE.search(excerpt):
+        lines = re.split(r'\r?\n', excerpt)
+        has_real_ok = any(_GO_REAL_OK_RE.search(ln) and not _ZERO_GO_NOFILES_RE.search(ln) for ln in lines)
+        if not has_real_ok:
+            return True
+    if _ZERO_CARGO_RE.search(excerpt) and not _NONZERO_CARGO_RE.search(excerpt):
+        return True
+    return False
+
+
+isZeroTestsOutput = is_zero_tests_output
+
+
+def detect_prove_command(cwd=None, env=None):
+    """Deterministically detect a repository's native test command offline (src/prove.js detectProveCommand)."""
+    d = cwd if isinstance(cwd, str) and cwd.strip() else os.getcwd()
+    env = os.environ if env is None else env
+
+    def has(name):
+        try:
+            return os.path.exists(os.path.join(d, name))
+        except OSError:
+            return False
+
+    def has_py_tests(rel):
+        full = os.path.join(d, rel)
+        try:
+            with os.scandir(full) as it:
+                for entry in it:
+                    if entry.is_file() and _PY_TEST_FILE_RE.search(entry.name):
+                        return True
+                    if entry.is_dir():
+                        with os.scandir(entry.path) as sub_it:
+                            for sub in sub_it:
+                                if sub.is_file() and _PY_TEST_FILE_RE.search(sub.name):
+                                    return True
+        except OSError:
+            pass
+        return False
+
+    if has('package.json'):
+        try:
+            with open(os.path.join(d, 'package.json'), 'r', encoding='utf-8') as fh:
+                pkg = json.load(fh)
+            scripts = pkg.get('scripts') if isinstance(pkg, dict) and isinstance(pkg.get('scripts'), dict) else None
+            if scripts is not None:
+                for key, cmd in (('test', 'npm test'), ('test:unit', 'npm run test:unit'), ('test:specs', 'npm run test:specs')):
+                    raw_val = scripts.get(key)
+                    val = raw_val.strip() if isinstance(raw_val, str) else ''
+                    if val and not _NO_TEST_SPECIFIED_RE.search(val):
+                        return {'command': cmd, 'ecosystem': 'javascript'}
+        except (OSError, ValueError):
+            pass
+        if has('test') or has('tests'):
+            return {'command': 'node --test', 'ecosystem': 'javascript'}
+    if has('Cargo.toml'):
+        return {'command': 'cargo test', 'ecosystem': 'rust'}
+    if has('go.mod'):
+        return {'command': 'go test ./...', 'ecosystem': 'go'}
+    if (has('pyproject.toml') or has('pytest.ini') or has('setup.cfg') or has('setup.py')
+            or has('requirements.txt') or has_py_tests('tests') or has_py_tests('python/tests')):
+        py_test = find_executable('pytest', env)
+        if py_test:
+            return {'command': 'pytest -q', 'ecosystem': 'python'}
+        test_dir = 'python/tests' if has('python/tests') else 'tests'
+        py_prefix = 'PYTHONPATH=python/src ' if has('python/src') else ('PYTHONPATH=python ' if has('python') else '')
+        return {'command': '%spython3 -m unittest discover -s %s' % (py_prefix, test_dir), 'ecosystem': 'python'}
+    return None
+
+
+detectProveCommand = detect_prove_command
 
 
 def _redact(text, values):
@@ -404,17 +499,24 @@ def prove_checkout(cwd=None, base=None, command=None, shell_command=None, test_f
         if kept:
             must('checkout', head, '--', *kept)
         fb = run(launch)
-        if (fb['timed_out'] or fb['exit_code'] == 0) and not always_run_pass_after:
-            return proof('timeout_before' if fb['timed_out'] else 'tautological_test', pr, fb)
+        fb_zero = (fb['exit_code'] in (0, 5)) and is_zero_tests_output(fb['excerpt'], fb['exit_code'])
+        if not always_run_pass_after:
+            if fb['timed_out']:
+                return proof('timeout_before', pr, fb)
+            if fb['exit_code'] == 0:
+                return proof('no_tests_executed' if fb_zero else 'tautological_test', pr, fb)
         must('reset', '-q', '--hard', head if mb == base_sha else base_sha)
         must('clean', '-fdq')
         if mb != base_sha and not wt(['merge', '-q', '--no-commit', '--no-ff', head],
                                      ('-c', 'user.name=gitbills', '-c', 'user.email=gitbills@localhost', '-c', 'rerere.enabled=false')):
             wt(['merge', '--abort'])
-            return proof('timeout_before' if fb['timed_out'] else 'tautological_test' if fb['exit_code'] == 0 else 'merge_conflict', pr, fb)
+            return proof('timeout_before' if fb['timed_out'] else ('no_tests_executed' if fb_zero else 'tautological_test') if fb['exit_code'] == 0 else 'merge_conflict', pr, fb)
         pa = run(launch)
+        pa_zero = (pa['exit_code'] in (0, 5)) and is_zero_tests_output(pa['excerpt'], pa['exit_code'])
         if fb['timed_out']:
             return proof('timeout_before', pr, fb, pa)
+        if pa_zero or (fb['exit_code'] == 0 and fb_zero):
+            return proof('no_tests_executed', pr, fb, pa)
         if fb['exit_code'] == 0:
             return proof('tautological_test', pr, fb, pa)
         return proof('timeout_after' if pa['timed_out'] else 'proven' if pa['exit_code'] == 0 else 'fix_failed', pr, fb, pa)
@@ -469,4 +571,5 @@ def format_proof_terminal(r) -> str:
     return '\n'.join(lines)
 
 
-__all__ = ['PROOF_PROTOCOL', 'classify_proof_files', 'format_proof_terminal', 'prove_checkout', 'prove_pull_request']
+__all__ = ['PROOF_PROTOCOL', 'classify_proof_files', 'detectProveCommand', 'detect_prove_command', 'format_proof_terminal',
+           'isZeroTestsOutput', 'is_zero_tests_output', 'prove_checkout', 'prove_pull_request']

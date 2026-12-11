@@ -89,10 +89,10 @@ const ADVISORY_RE = /(?:^|[^A-Za-z0-9_])(?:yanked|advisories|cargo[ \t]+deny|ghs
 const DEPS_TITLE_RE = /^[ \t]*(?:(?:fix|chore|build|ci|deps)\((?:deps|deps-dev|dev-deps|dependencies|lockfile|cargo|npm|pnpm|uv|pip)\)[ \t]*:|(?:update|bump|upgrade|pin|refresh)[ \t][^\n]{0,80}(?:[ \t]to[ \t]+v?[0-9]|lock[ \t]*file|dependenc)|lock[ \t]*file[ \t]+maintenance)|\[security\]/i;
 const PY_PROSE_RE = /^[A-Za-z_][A-Za-z0-9_,'".:` -]*:[ \t]+[A-Za-z]+[ \t]+[a-z]+[ \t]+[a-z]+|^[A-Za-z,'".:` -]{12,}$/;
 const FAKE_CVSS_RE = /(?:^|[^A-Za-z0-9_])CVSS[ \t]*3\.[01](?![0-9A-Za-z_])/i;
-const SKIP_RE = /^[ \t]*(?:(?:it|test|describe)[ \t]*\.[ \t]*(?:skip|only)[ \t]*\(|(?:xit|xtest|xdescribe)[ \t]*\(|@[ \t]*(?:unittest[ \t]*\.[ \t]*skip(?:If|Unless)?|pytest[ \t]*\.[ \t]*mark[ \t]*\.[ \t]*skip(?:if)?)(?![A-Za-z0-9_]))/;
+const SKIP_RE = /^[ \t]*(?:(?:it|test|describe)[ \t]*\.[ \t]*(?:skip|only)[ \t]*\(|(?:xit|xtest|xdescribe)[ \t]*\(|@[ \t]*(?:unittest[ \t]*\.[ \t]*skip(?:If|Unless)?|pytest[ \t]*\.[ \t]*mark[ \t]*\.[ \t]*skip(?:if)?)(?![A-Za-z0-9_])|t\.Skip(?:Now|f)?[ \t]*\(|#\[[ \t]*ignore(?:\b|[ \t]*[\(\]=])|(?:pytest\.skip|self\.skipTest)[ \t]*\(|raise[ \t]+unittest\.SkipTest\b)/;
 const CONDITIONAL_SKIP_RE = /(?:skipif|skipIf|skipUnless)[ \t]*\((?![ \t]*(?:True|1)[ \t]*[,)])/;
-const ASSERT_RE = /(?:^|[^A-Za-z0-9_])(?:assert(?:\.[A-Za-z]+|Equal|NotEqual|True|False|Raises|In|NotIn|IsNone|IsNotNone|Greater|GreaterEqual|Less|LessEqual)?|expect[ \t]*\(|assert_eq!|assert!)/;
-const TAUTOLOGY_RE = /^[ \t]*(?:assert[ \t]+(?:True|1[ \t]*==[ \t]*1|['"]ok['"][ \t]*==[ \t]*['"]ok['"])[ \t]*$|self\.assertTrue\([ \t]*True[ \t]*\)[ \t]*$|self\.assertEqual\([ \t]*(?:1,[ \t]*1|['"]ok['"],[ \t]*['"]ok['"]|True,[ \t]*True)[ \t]*\)[ \t]*$|(?:assert\.(?:equal|strictEqual)\([ \t]*(?:1,[ \t]*1|true,[ \t]*true)[ \t]*\)|expect\([ \t]*(?:true|1)[ \t]*\)\.toBe\([ \t]*(?:true|1)[ \t]*\))[ \t]*;?[ \t]*$)/;
+const ASSERT_RE = /(?:^|[^A-Za-z0-9_])(?:assert(?:\.[A-Za-z]+|Equal|NotEqual|True|False|Raises|In|NotIn|IsNone|IsNotNone|Greater|GreaterEqual|Less|LessEqual)?|expect[ \t]*\(|assert_eq!|assert_ne!|assert!|\bt\.(?:Fatal|Fatalf|Error|Errorf|FailNow|Fail)[ \t]*\(|\b(?:require|assert)\.[A-Z][A-Za-z0-9_]*[ \t]*\()/;
+const TAUTOLOGY_RE = /^[ \t]*(?:assert[ \t]+(?:True|1[ \t]*==[ \t]*1|['"]ok['"][ \t]*==[ \t]*['"]ok['"])[ \t]*$|assert[ \t]+\([^()\n]+,[^()\n]+\)[ \t]*(?:#.*)?$|self\.assertTrue\([ \t]*True[ \t]*\)[ \t]*$|self\.assertEqual\([ \t]*(?:1,[ \t]*1|['"]ok['"],[ \t]*['"]ok['"]|True,[ \t]*True)[ \t]*\)[ \t]*$|(?:assert\.(?:equal|strictEqual)\([ \t]*(?:1,[ \t]*1|true,[ \t]*true)[ \t]*\)|assert\.ok\([ \t]*(?:true|1)[ \t]*\)|expect\([ \t]*(?:true|1)[ \t]*\)\.toBe\([ \t]*(?:true|1)[ \t]*\)|assert!\([ \t]*true[ \t]*\)|assert_eq!\([ \t]*(?:true,[ \t]*true|1,[ \t]*1)[ \t]*\))[ \t]*;?[ \t]*$)/;
 const TEST_DEF_RE = /^[ \t]*(?:(?:async[ \t]+)?def[ \t]+test|(?:it|test|describe)[ \t]*(?:\.[A-Za-z]+)?[ \t]*\(|fn[ \t]+test_|#\[(?:tokio::)?test|func[ \t]+Test)/;
 const NOOP_RE = /^(?:pass|;|return[ \t]*;?|export[ \t]+const[ \t]+_[A-Za-z0-9_]*[ \t]*=[ \t]*[0-9'"]+;[ \t]*|_[A-Za-z0-9_]*[ \t]*=[ \t]*[0-9'"]+)$/;
 const KNOWN_ROOTS = ['src/', 'lib/', 'libs/', 'crates/', 'packages/', 'pkg/', 'internal/', 'cmd/', 'app/', 'apps/', 'test/',
@@ -377,12 +377,13 @@ export function evaluateSlop(parsed, {title = '', body = '', knownAiConfigRoots 
   const addedAll = files.flatMap(addedText), removedAll = files.flatMap(removedText);
   const unconditionalSkip = ln => SKIP_RE.test(ln) && !CONDITIONAL_SKIP_RE.test(ln);
   if (addedAll.some(unconditionalSkip) && !removedAll.some(unconditionalSkip)) add('test_skip_or_only_introduced');
-  if (testFiles.length && !realCode.length && !otherFiles.length) {
+  if (testFiles.length) {
+    const existingTests = testFiles.filter(f => !f.isNew && !f.isDeleted);
     const plus = testFiles.flatMap(addedText).filter(ln => ASSERT_RE.test(ln));
-    const minus = testFiles.flatMap(removedText).filter(ln => ASSERT_RE.test(ln));
-    const droppedTests = testFiles.some(f => f.isDeleted || f.removed.some(ln => TEST_DEF_RE.test(ln)));
-    if (minus.length && !plus.length && !droppedTests) add('test_assertion_deletion');
-    else if (plus.length && plus.every(ln => TAUTOLOGY_RE.test(ln))) add('tautology_only_test_assertions');
+    const minus = existingTests.flatMap(removedText).filter(ln => ASSERT_RE.test(ln));
+    const droppedTests = existingTests.some(f => f.removed.some(ln => TEST_DEF_RE.test(ln)));
+    if (minus.length > 0 && plus.length === 0 && !droppedTests) add('test_assertion_deletion');
+    if (plus.length > 0 && !minus.length && plus.every(ln => TAUTOLOGY_RE.test(ln))) add('tautology_only_test_assertions');
   }
   // Top-level folders and files this diff shows already exist; every path is folded once (linear in the diff).
   const known = new Set(KNOWN_ROOTS);

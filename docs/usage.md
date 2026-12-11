@@ -3,9 +3,9 @@
 ## Install
 
 Every command names one release. Python takes it from PyPI, where this project publishes `gitbills`:
-`uvx --from gitbills==0.18.0 gitbills` runs it once and `pipx install gitbills==0.18.0` keeps it installed. The npm name
-is not published by this project, so Node takes the tagged release from GitHub: `npx --yes github:fitzss/gitbills#v0.18.0`
-runs it once and `npm install --global --ignore-scripts github:fitzss/gitbills#v0.18.0` keeps it. Never install
+`uvx --from gitbills==0.19.0 gitbills` runs it once and `pipx install gitbills==0.19.0` keeps it installed. The npm name
+is not published by this project, so Node takes the tagged release from GitHub: `npx --yes github:fitzss/gitbills#v0.19.0`
+runs it once and `npm install --global --ignore-scripts github:fitzss/gitbills#v0.19.0` keeps it. Never install
 `gitbills` from npm by name.
 
 ## preflight
@@ -26,8 +26,10 @@ issue links, AI disclosure, `Dependencies: none`, vouches and who may open agent
 
 ## prove
 
-`gitbills prove [--base REF] [--test-file PATH]... [--timeout SEC] [--json | --markdown] -- PROGRAM [ARGS...]` shows
-that the change's tests are real. It takes what HEAD commits since its merge base with the base (`--base`, else
+`gitbills prove [--base REF] [--test-file PATH]... [--timeout SEC] [--json | --markdown] [--auto | --test CMD | -- PROGRAM [ARGS...]]` shows
+that the change's tests are real. When neither `-- PROGRAM` nor `--test CMD` is passed (or when `--auto` is given), it
+auto-detects the repository's test command (`scripts.test`, `scripts["test:unit"]`, `scripts["test:specs"]`, `node --test`,
+`cargo test`, `go test ./...`, `pytest`, or `unittest`). It takes what HEAD commits since its merge base with the base (`--base`, else
 `upstream`'s, `origin`'s or the local `main` branch) and runs the command twice in a detached worktree under the
 system's temporary folder:
 
@@ -37,9 +39,13 @@ system's temporary folder:
    change that does not merge is `merge_conflict`.
 
 Test files are the ones `--test-file` names (repeatable), else every changed path in a `test`, `tests`, `__tests__`,
-`spec`, `specs` or `mdtest` folder or named like `a.test.js`, `a_test.go` or `test_a.py`; the rest is the
-implementation. Without either, or without a change, it says `no_test_changes`, `no_impl_changes` or `empty_diff`
+`spec`, `specs` or `mdtest` folder or named like `a.test.js`, `a_test.go`, `a_test.rs` or `test_a.py`; the rest is the
+implementation. Without either, without a change, or when the test framework reports 0 tests ran, it says `no_test_changes`, `no_impl_changes`, `empty_diff` or `no_tests_executed`
 (exit 2). preflight runs first, and a change it blocks never runs (`blocked_preflight`).
+
+`gitbills prove-patch [--repo OWNER/REPO] [--diff FILE] [--base SHA] [--test CMD] [--bill ID] [--wait N] [--json | --markdown]`
+posts a unified diff (`<= 65536` UTF-8 bytes; defaults to the local branch/working-tree diff and remote `OWNER/REPO`) to
+`/pilot/v1/gitbills/patch-proofs` for a pre-PR remote counterfactual `FAIL -> PASS` proof before opening a pull request.
 
 The command after `--` is argv, run without a shell from an absolute `PATH` entry (a Windows `.cmd` or `.bat`, such as
 `npm`, goes through `cmd.exe` with every argument quoted, and refuses `"`, `%`, `!` and line breaks); `--test "CMD"`
@@ -125,12 +131,12 @@ cycle-canceling par set-off batches (`gitbills-clearing-batch/1`) offline or rea
   branch passes.
 - A [VS Code, Cursor and Windsurf extension](../integrations/vscode/README.md) shows the branch's verdict in the
   status bar and copies the receipt.
-- A devcontainer feature, `"ghcr.io/fitzss/gitbills/gitbills:0": {"version": "0.18.0"}`, installs that tag.
+- A devcontainer feature, `"ghcr.io/fitzss/gitbills/gitbills:0": {"version": "0.19.0"}`, installs that tag.
 
 ## SDK
 
-`evaluatePreflight({diff, title, body, policy, repo, prNumber})` (`npm install github:fitzss/gitbills#v0.18.0`) and
-`evaluate_preflight(diff, title=..., body=..., policy=...)` (`pip install gitbills==0.18.0`)
+`evaluatePreflight({diff, title, body, policy, repo, prNumber})` (`npm install github:fitzss/gitbills#v0.19.0`) and
+`evaluate_preflight(diff, title=..., body=..., policy=...)` (`pip install gitbills==0.19.0`)
 return the same `gitbills-preflight/1` report; shared vectors in [test/vectors](../test/vectors) hold them to it.
 `parsePolicy` / `parse_policy` read an AGENTS.md text the same way in both, and `proveCheckout({cwd, base, command})` /
 `prove_checkout(cwd, base, command)` return the same `gitbills-proof/1` proof. How git, files and the network are handled:

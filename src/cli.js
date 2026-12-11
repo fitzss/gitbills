@@ -11,10 +11,10 @@ import {cleanRepo, cleanLogin, cleanSha, parsePrRef, vouchCommand} from './vouch
 import {VERSION} from './version.js';
 import {remoteOptions, fetchRemotePolicy, formatServerPolicy, fetchTriage, fillHeadShas, formatTriageTerminal, formatTriageMarkdown,
   fetchReceipt, formatReceiptTerminal, formatReceiptMarkdown, fetchStanding, formatStandingTerminal, formatStandingMarkdown,
-  cleanBountyCmd, cleanBountyCredits, cleanBountyEcosystem, cleanClearingTx, cleanIssueUrl, cleanSelfVouchHandle, cleanWorkBillId, cleanWorkObservationId, cleanWorkPrRef, cleanWorkSummary, fetchPassport, formatPassportTerminal, formatPassportMarkdown, formatPostedBountyTerminal, formatSelfVouchTerminal, formatSubmittedWorkMarkdown, formatSubmittedWorkTerminal, postBounty, postSelfVouch, submitWork,
+  cleanBountyCmd, cleanBountyCredits, cleanBountyEcosystem, cleanClearingTx, cleanIssueUrl, cleanPatchBillId, cleanPatchTestCommand, cleanSelfVouchHandle, cleanWorkBillId, cleanWorkObservationId, cleanWorkPrRef, cleanWorkSummary, fetchPassport, formatPassportTerminal, formatPassportMarkdown, formatPatchProofMarkdown, formatPatchProofTerminal, formatPostedBountyTerminal, formatSelfVouchTerminal, formatSubmittedWorkMarkdown, formatSubmittedWorkTerminal, MAX_PATCH_DIFF_BYTES, postBounty, postSelfVouch, provePatch, submitWork,
   fetchWork, formatWorkTerminal, formatWorkMarkdown} from './remote.js';
 import {MCP_TOOLSETS, serveMcp} from './mcp.js';
-import {proveCheckout, formatProofTerminal} from './prove.js';
+import {proveCheckout, detectProveCommand, formatProofTerminal} from './prove.js';
 import {hookStatus, installHook, uninstallHook, formatHookTerminal} from './hook.js';
 import {initIdentity, showIdentity, loadIdentity, signIdentityMessage, verifyIdentitySignature, bindGithubIdentity,
   verifyGithubBinding, formatIdentityTerminal, formatSignatureTerminal, formatVerifySignatureTerminal,
@@ -74,7 +74,8 @@ Usage:
   gitbills post-bounty ISSUE_URL [--credits N] [--cmd TEXT] [--ecosystem ECO] [--handle H] [--origin URL] [--json]
   gitbills submit-work --pr PR_URL_OR_REF --login LOGIN [--bill-id gbw_...] [--issue-url URL] [--obs gbo_...] [--sha SHA40] [--summary TEXT] [--origin URL] [--json | --markdown]
   gitbills work [--repo OWNER/REPO] [--limit N] [--origin URL] [--json | --markdown]
-  gitbills prove [--base REF] [--sandbox none|bwrap|auto] [--ro-bind DIR]... [--test-file PATH]... [--timeout SEC] [--json | --markdown] -- PROGRAM [ARGS...]
+  gitbills prove [--base REF] [--auto] [--sandbox none|bwrap|auto] [--ro-bind DIR]... [--test-file PATH]... [--timeout SEC] [--json | --markdown] [-- PROGRAM [ARGS...]]
+  gitbills prove-patch [--repo OWNER/REPO] [--diff FILE|-] [--base SHA] [--test CMD] [--bill ID] [--wait N] [--origin URL] [--json | --markdown]
   gitbills attest [run | verify <FILE|-> | list] [--pr N|OWNER/REPO#N] [--trailer] [--post] [--json] [-- PROGRAM...]
   gitbills observatory [--verdict V] [--repo OWNER/REPO] [--agent SLUG] [--ecosystem LANG] [--house H] [--limit N] [--origin URL] [--json]
   gitbills observe [run | verify <FILE|-> | list] [--sandbox none|bwrap|auto] [--ro-bind DIR]... [--pr N|OWNER/REPO#N] [--agent SLUG] [--ecosystem LANG] [--house H] [--post] [--json] [-- PROGRAM...]
@@ -132,8 +133,9 @@ Fetch a contributor's verified GitBills Credibility Passport and embeddable READ
 List open verified work / bounty bills from the GitBills work board (GET /work.json).`,
   standing: `Usage: gitbills standing LOGIN [--json | --markdown]
 Pull requests outside LOGIN's own repositories on GitHub (merged, closed, last 7 days, tier) and the gitbills.com passport.`,
-  prove: `Usage: gitbills prove [--base REF] [--sandbox none|bwrap|auto] [--ro-bind DIR]... [--test-file PATH]... [--timeout 1-600] [--repo R] [--json | --markdown] -- PROGRAM [ARGS...]
-In a temporary worktree (optionally isolated inside a zero-network bwrap --unshare-net kernel sandbox), the committed change's test files alone must fail on the merge base, and the change merged onto the base must pass. --test "CMD" runs a shell command instead. Exit 0: proven; 1: not proven; 2: nothing to prove.`,
+  prove: `Usage: gitbills prove [--base REF] [--auto] [--sandbox none|bwrap|auto] [--ro-bind DIR]... [--test-file PATH]... [--timeout 1-600] [--repo R] [--json | --markdown] [-- PROGRAM [ARGS...]]
+In a temporary worktree (optionally isolated inside a zero-network bwrap --unshare-net kernel sandbox), the committed change's test files alone must fail on the merge base, and the change merged onto the base must pass. --test "CMD" runs a shell command instead; omitting both (or passing --auto) auto-detects the test runner. Exit 0: proven; 1: not proven; 2: nothing to prove.`,
+  'prove-patch': `Usage: gitbills prove-patch [--repo OWNER/REPO] [--diff FILE|-] [--base SHA] [--test CMD] [--bill ID] [--wait 0-35] [--origin URL] [--cwd DIR] [--json | --markdown]\n\nSubmit a local or working-tree unified diff to the remote GitBills zero-network sandbox for pre-PR counterfactual FAIL->PASS execution proving.`,
   observatory: `Usage: gitbills observatory [--verdict proven|tautological_test|fix_failed] [--repo OWNER/REPO]
                                   [--agent SLUG] [--ecosystem LANG] [--house HANDLE] [--limit 1-100] [--origin URL] [--json]
 Query the live empirical sandbox execution Observatory (gitbills-observatory/1), coding agent quality leaderboard, and ecosystem breakdown on gitbills.com.`,
@@ -263,7 +265,7 @@ Exit 0: discovered, proven or claimed; 1: proof failed, missing identity or remo
 Autonomous Proof-of-Useful-Work worker (gitbills-worker-feed/1): read open Scout Bills, unchallenged attestations,
 and clearable Suffolk cycles, or run bounded local execution proofs and challenges strictly from caller-supplied test commands.
 Exit 0: fetched or completed; 1: missing identity or remote failure; 2: bad usage.`,
-  mcp: 'Usage: gitbills mcp [--toolset core|full]   (an MCP server on standard input and output; default: core [5 tools], or full [26 tools])',
+  mcp: 'Usage: gitbills mcp [--toolset core|full]   (an MCP server on standard input and output; default: core [5 tools], or full [27 tools])',
 };
 
 const USAGE_CODES = new Set(['usage', 'invalid_repo', 'invalid_pr', 'invalid_login', 'invalid_sha', 'invalid_field',
@@ -667,19 +669,86 @@ async function cmdProve(args, ctx) {
   const cut = args.indexOf('--');
   const {opts, pos} = parseArgs(cut < 0 ? args : args.slice(0, cut), {
     values: ['--base', '--test', '--timeout', '--repo', '--sandbox'],
-    bools: ['--json', '--markdown'], multi: ['--test-file', '--ro-bind'],
+    bools: ['--json', '--markdown', '--auto'], multi: ['--test-file', '--ro-bind'],
   });
   if (opts['--help']) { ctx.out(HELP.prove); return 0; }
   if (pos.length) usage(`unexpected argument ${displayText(pos[0], 60)}`);
   exclusive(opts, ['--json', '--markdown']);
-  if ((cut < 0) === (opts['--test'] === undefined)) usage('name the test command once: -- PROGRAM [ARGS...], or --test "COMMAND"');
-  if (!/^[0-9]{1,3}$/.test(opts['--timeout'] ?? '0')) usage('--timeout must be 1 to 600 seconds');
+  if (cut >= 0 && opts['--test'] !== undefined) usage('name the test command once: -- PROGRAM [ARGS...], or --test "COMMAND"');
+  if (opts['--auto'] && (cut >= 0 || opts['--test'] !== undefined)) usage('--auto cannot be combined with --test or -- PROGRAM');
+  if (!/^[0-9]{1,3}$/.test(opts['--timeout'] ?? '120') || Number(opts['--timeout'] ?? 120) < 1 || Number(opts['--timeout'] ?? 120) > 600) {
+    usage('--timeout must be 1 to 600 seconds');
+  }
+  let shellCmd = opts['--test'] ?? null;
+  if (cut < 0 && shellCmd === null) {
+    const root = findRepoRoot(ctx.cwd);
+    const det = detectProveCommand(ctx.cwd, ctx.env) ?? (root && root !== ctx.cwd ? detectProveCommand(root, ctx.env) : null);
+    if (!det) usage('no test runner detected (package.json, pyproject.toml, Cargo.toml, go.mod); pass -- PROGRAM [ARGS...], or --test "COMMAND"');
+    shellCmd = det.command;
+  }
   const r = await proveCheckout({cwd: ctx.cwd, base: opts['--base'] ?? null, command: cut < 0 ? null : args.slice(cut + 1),
-    shellCommand: opts['--test'] ?? null, testFiles: opts['--test-file'] ?? null, timeout: Number(opts['--timeout'] ?? 120),
+    shellCommand: shellCmd, testFiles: opts['--test-file'] ?? null, timeout: Number(opts['--timeout'] ?? 120),
     repo: opts['--repo'] ?? null, env: ctx.env, sandbox: opts['--sandbox'] ?? 'none', roBinds: opts['--ro-bind'] ?? []});
   ctx.out(opts['--json'] ? asciiJson(r) : opts['--markdown'] ? r.markdown_receipt : formatProofTerminal(r));
   if (r.verdict === 'no_test_changes') ctx.err('gitbills prove: add a regression test, or name one with --test-file PATH');
+  else if (r.verdict === 'no_tests_executed') ctx.err('gitbills prove: test runner executed 0 tests; pass an explicit test command');
   return r.exit_code;
+}
+
+async function cmdProvePatch(args, ctx) {
+  const {opts, pos} = parseArgs(args, {
+    values: ['--repo', '--diff', '--base', '--test', '--bill', '--wait', '--origin', '--cwd'],
+    bools: ['--json', '--markdown'],
+  });
+  if (opts['--help']) { ctx.out(HELP['prove-patch']); return 0; }
+  if (pos.length) usage('prove-patch takes flags (--repo, --diff, --base, --test, --bill, --wait, --origin), not positional arguments.');
+  exclusive(opts, ['--json', '--markdown']);
+  const workDir = path.resolve(ctx.cwd, opts['--cwd'] ?? '.');
+  if (!isDir(workDir)) usage('--cwd is not a folder');
+  const root = findRepoRoot(workDir);
+  let waitSeconds = 25;
+  if (opts['--wait'] !== undefined) {
+    if (!/^[0-9]{1,2}$/.test(opts['--wait']) || Number(opts['--wait']) > 35) {
+      usage('--wait must be 0 to 35 seconds');
+    }
+    waitSeconds = Number(opts['--wait']);
+  }
+  let repo = null;
+  if (opts['--repo'] !== undefined) repo = cleanRepo(opts['--repo']);
+  else {
+    try { const d = detectGithubRepo(root); repo = d ? cleanRepo(d) : null; } catch { repo = null; }
+  }
+  if (!repo) usage('could not detect repository from git remote: pass --repo OWNER/REPO');
+  let diff, baseSha = null;
+  if (opts['--diff'] !== undefined) {
+    diff = readInput(opts['--diff'], ctx, MAX_PATCH_DIFF_BYTES, '--diff');
+    if (opts['--base'] !== undefined) baseSha = cleanSha(opts['--base']);
+  } else {
+    const r = collectGitDiff({cwd: workDir, base: opts['--base'] ?? null, env: ctx.env, maxBytes: MAX_PATCH_DIFF_BYTES, policy: false});
+    if (r.error) { ctx.err(`gitbills prove-patch: ${r.error}`); return 2; }
+    diff = r.diff;
+    if (opts['--base'] !== undefined && /^[0-9a-f]{40}$/i.test(opts['--base'])) {
+      baseSha = opts['--base'].toLowerCase();
+    } else if (typeof r.base?.merge_base === 'string' && /^[0-9a-f]{40}$/.test(r.base.merge_base)) {
+      baseSha = r.base.merge_base;
+    }
+  }
+  const testCmd = opts['--test'] !== undefined ? cleanPatchTestCommand(opts['--test']) : null;
+  const billId = opts['--bill'] !== undefined ? cleanPatchBillId(opts['--bill']) : null;
+  const o = remoteOpts(ctx);
+  const origin = opts['--origin'] !== undefined ? cleanOrigin(opts['--origin']) : o.origin;
+  const res = await provePatch({
+    repo,
+    diff,
+    baseSha,
+    testCommand: testCmd,
+    billId,
+    waitSeconds,
+    origin,
+    fetchImpl: o.fetchImpl,
+  });
+  ctx.out(opts['--json'] ? asciiJson(res) : opts['--markdown'] ? formatPatchProofMarkdown(res) : formatPatchProofTerminal(res));
+  return 0;
 }
 
 async function cmdObservatory(args, ctx) {
@@ -2221,7 +2290,7 @@ async function cmdMcp(args, ctx) {
 }
 
 const COMMANDS = {init: cmdInit, preflight: cmdPreflight, policy: cmdPolicy, triage: cmdTriage, receipt: cmdReceipt, vouch: cmdVouch, standing: cmdStanding, passport: cmdPassport, 'self-vouch': cmdSelfVouch, 'post-bounty': cmdPostBounty, 'submit-work': cmdSubmitWork, work: cmdWork,
-  prove: cmdProve, attest: cmdAttest, observatory: cmdObservatory, observe: cmdObserve, 'verify-request': cmdVerifyRequest,
+  prove: cmdProve, 'prove-patch': cmdProvePatch, attest: cmdAttest, observatory: cmdObservatory, observe: cmdObserve, 'verify-request': cmdVerifyRequest,
   review: cmdReview, house: cmdHouse, node: cmdNode, hook: cmdHook, id: cmdId, endorse: cmdEndorse, bill: cmdBill, clear: cmdClear,
   challenge: cmdChallenge, scout: cmdScout, worker: cmdWorker, credit: cmdCredit, mcp: cmdMcp};
 

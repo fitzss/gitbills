@@ -111,8 +111,8 @@ async function runCli(argv, {cwd = process.cwd(), env = {}, stdin = null, fetch 
 }
 
 test('gitbills v0.9.0: execution observations across all 3 verdicts, exit invariants, and Node <-> Python parity', () => {
-  assert.equal(VERSION, '0.18.0');
-  assert.equal(MCP_TOOLS.length, 26);
+  assert.equal(VERSION, '0.19.0');
+  assert.equal(MCP_TOOLS.length, 27);
   assert.deepEqual(OBSERVATION_SANDBOX_MODES, ['bwrap-no-net', 'docker-no-net', 'worktree']);
   assert.deepEqual(OBSERVATION_VERDICTS, ['proven', 'tautological_test', 'fix_failed']);
   assert.match(createObservationId(), /^gbo_[0-9a-f]{16}$/);
@@ -444,7 +444,7 @@ test('gitbills v0.9.0 E2E: observatory, observe CLI, verify-request fulfillment 
       git('checkout', '-q', '-b', 'taut-pr');
       fs.writeFileSync(path.join(repoDir, 'src', 'math.js'), 'export const triple = n => n + 2;\nexport const extra = 1;\n');
       fs.writeFileSync(path.join(repoDir, 'test', 'math.test.js'),
-        'import assert from "node:assert/strict";\nimport {triple} from "../src/math.js";\nassert.equal(triple(1), 3);\nassert.equal(1, 1);\n');
+        'import assert from "node:assert/strict";\nimport {triple} from "../src/math.js";\nassert.equal(triple(1), 3);\nassert.equal(typeof triple(2), "number");\n');
       git('add', '.');
       git('commit', '-q', '-m', 'tautological pr');
       const tautHead = git('rev-parse', 'HEAD').trim();

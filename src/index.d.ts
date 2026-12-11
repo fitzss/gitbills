@@ -51,6 +51,9 @@ export function proveCheckout(options: {cwd?: string; command?: string[]; shellC
   testFiles?: string[]; timeout?: number; repo?: string; env?: Record<string, string | undefined>;
   alwaysRunPassAfter?: boolean; sandbox?: 'none' | 'bwrap' | 'auto'; roBinds?: string[]}): Promise<Record<string, unknown>>;
 export function provePullRequest(options: Record<string, unknown>): Promise<Record<string, unknown>>;
+export function isZeroTestsOutput(excerpt: unknown, exitCode?: number | null): boolean;
+export function detectProveCommand(cwd?: string, env?: Record<string, string | undefined>):
+  {command: string; ecosystem: 'javascript' | 'rust' | 'go' | 'python'} | null;
 export function renderHookScript(hook?: 'pre-push' | 'pre-commit'): string;
 export function hookStatus(options?: {cwd?: string; hook?: 'pre-push' | 'pre-commit'; env?: Record<string, string | undefined>}): HookReport;
 export function installHook(options?: {cwd?: string; hook?: 'pre-push' | 'pre-commit'; force?: boolean;
@@ -401,6 +404,20 @@ export function initRepository(options?: {cwd?: string; repo?: string | null; pr
   agentsMd?: boolean; prTemplate?: boolean}): InitReport;
 export function formatInitTerminal(result: InitReport): string;
 export function formatInitMarkdown(result: InitReport): string;
+export const PATCH_PROOF_PROTOCOL: 'gitbills-patch-proof/1';
+export const MAX_PATCH_DIFF_BYTES: 65536;
+export interface PatchProofReport {protocol: 'gitbills-patch-proof/1'; ok: true; proof_id: string; status: string;
+  verdict: string; repo: string; base_sha: string | null; diff_sha256: string; test_command: string | null;
+  bill_id: string | null; wait_seconds: number; sandbox_mode: string | null; fail_before_exit: number | null;
+  pass_after_exit: number | null; observation_id: string | null; proof_url: string; poll_url: string | null;
+  markdown_receipt: string}
+export function provePatch(options: {repo: string; diff: string; baseSha?: string | null; testCommand?: string | null;
+  billId?: string | null; waitSeconds?: number; origin?: string;
+  request?: (url: string, opts?: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  fetchImpl?: typeof fetch}): Promise<PatchProofReport>;
+export function normalizePatchProof(json: unknown, options: Record<string, unknown>): PatchProofReport;
+export function formatPatchProofTerminal(report: PatchProofReport): string;
+export function formatPatchProofMarkdown(report: PatchProofReport): string;
 export type McpToolset = 'core' | 'full';
 export const MCP_VERSIONS: readonly string[];
 export const MCP_TOOLSETS: readonly ['core', 'full'];

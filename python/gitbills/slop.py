@@ -109,10 +109,10 @@ _ADVISORY_RE = re.compile(r'(?:^|[^A-Za-z0-9_])(?:yanked|advisories|cargo[ \t]+d
 _DEPS_TITLE_RE = re.compile(r'^[ \t]*(?:(?:fix|chore|build|ci|deps)\((?:deps|deps-dev|dev-deps|dependencies|lockfile|cargo|npm|pnpm|uv|pip)\)[ \t]*:|(?:update|bump|upgrade|pin|refresh)[ \t][^\n]{0,80}(?:[ \t]to[ \t]+v?[0-9]|lock[ \t]*file|dependenc)|lock[ \t]*file[ \t]+maintenance)|\[security\]', _I)
 _PY_PROSE_RE = re.compile(r'''^[A-Za-z_][A-Za-z0-9_,'".:` -]*:[ \t]+[A-Za-z]+[ \t]+[a-z]+[ \t]+[a-z]+|^[A-Za-z,'".:` -]{12,}$''', _A)
 _FAKE_CVSS_RE = re.compile(r'(?:^|[^A-Za-z0-9_])CVSS[ \t]*3\.[01](?![0-9A-Za-z_])', _I)
-_SKIP_RE = re.compile(r'^[ \t]*(?:(?:it|test|describe)[ \t]*\.[ \t]*(?:skip|only)[ \t]*\(|(?:xit|xtest|xdescribe)[ \t]*\(|@[ \t]*(?:unittest[ \t]*\.[ \t]*skip(?:If|Unless)?|pytest[ \t]*\.[ \t]*mark[ \t]*\.[ \t]*skip(?:if)?)(?![A-Za-z0-9_]))', _A)
+_SKIP_RE = re.compile(r'^[ \t]*(?:(?:it|test|describe)[ \t]*\.[ \t]*(?:skip|only)[ \t]*\(|(?:xit|xtest|xdescribe)[ \t]*\(|@[ \t]*(?:unittest[ \t]*\.[ \t]*skip(?:If|Unless)?|pytest[ \t]*\.[ \t]*mark[ \t]*\.[ \t]*skip(?:if)?)(?![A-Za-z0-9_])|t\.Skip(?:Now|f)?[ \t]*\(|#\[[ \t]*ignore(?:\b|[ \t]*[\(\]=])|(?:pytest\.skip|self\.skipTest)[ \t]*\(|raise[ \t]+unittest\.SkipTest\b)', _A)
 _CONDITIONAL_SKIP_RE = re.compile(r'(?:skipif|skipIf|skipUnless)[ \t]*\((?![ \t]*(?:True|1)[ \t]*[,)])', _A)
-_ASSERT_RE = re.compile(r'(?:^|[^A-Za-z0-9_])(?:assert(?:\.[A-Za-z]+|Equal|NotEqual|True|False|Raises|In|NotIn|IsNone|IsNotNone|Greater|GreaterEqual|Less|LessEqual)?|expect[ \t]*\(|assert_eq!|assert!)', _A)
-_TAUTOLOGY_RE = re.compile(r'''^[ \t]*(?:assert[ \t]+(?:True|1[ \t]*==[ \t]*1|['"]ok['"][ \t]*==[ \t]*['"]ok['"])[ \t]*$|self\.assertTrue\([ \t]*True[ \t]*\)[ \t]*$|self\.assertEqual\([ \t]*(?:1,[ \t]*1|['"]ok['"],[ \t]*['"]ok['"]|True,[ \t]*True)[ \t]*\)[ \t]*$|(?:assert\.(?:equal|strictEqual)\([ \t]*(?:1,[ \t]*1|true,[ \t]*true)[ \t]*\)|expect\([ \t]*(?:true|1)[ \t]*\)\.toBe\([ \t]*(?:true|1)[ \t]*\))[ \t]*;?[ \t]*$)''', _A)
+_ASSERT_RE = re.compile(r'(?:^|[^A-Za-z0-9_])(?:assert(?:\.[A-Za-z]+|Equal|NotEqual|True|False|Raises|In|NotIn|IsNone|IsNotNone|Greater|GreaterEqual|Less|LessEqual)?|expect[ \t]*\(|assert_eq!|assert_ne!|assert!|\bt\.(?:Fatal|Fatalf|Error|Errorf|FailNow|Fail)[ \t]*\(|\b(?:require|assert)\.[A-Z][A-Za-z0-9_]*[ \t]*\()', _A)
+_TAUTOLOGY_RE = re.compile(r'''^[ \t]*(?:assert[ \t]+(?:True|1[ \t]*==[ \t]*1|['"]ok['"][ \t]*==[ \t]*['"]ok['"])[ \t]*$|assert[ \t]+\([^()\n]+,[^()\n]+\)[ \t]*(?:#.*)?$|self\.assertTrue\([ \t]*True[ \t]*\)[ \t]*$|self\.assertEqual\([ \t]*(?:1,[ \t]*1|['"]ok['"],[ \t]*['"]ok['"]|True,[ \t]*True)[ \t]*\)[ \t]*$|(?:assert\.(?:equal|strictEqual)\([ \t]*(?:1,[ \t]*1|true,[ \t]*true)[ \t]*\)|assert\.ok\([ \t]*(?:true|1)[ \t]*\)|expect\([ \t]*(?:true|1)[ \t]*\)\.toBe\([ \t]*(?:true|1)[ \t]*\)|assert!\([ \t]*true[ \t]*\)|assert_eq!\([ \t]*(?:true,[ \t]*true|1,[ \t]*1)[ \t]*\))[ \t]*;?[ \t]*$)''', _A)
 _TEST_DEF_RE = re.compile(r'^[ \t]*(?:(?:async[ \t]+)?def[ \t]+test|(?:it|test|describe)[ \t]*(?:\.[A-Za-z]+)?[ \t]*\(|fn[ \t]+test_|#\[(?:tokio::)?test|func[ \t]+Test)', _A)
 _NOOP_RE = re.compile(r'''^(?:pass|;|return[ \t]*;?|export[ \t]+const[ \t]+_[A-Za-z0-9_]*[ \t]*=[ \t]*[0-9'"]+;[ \t]*|_[A-Za-z0-9_]*[ \t]*=[ \t]*[0-9'"]+)$''', _A)
 _KNOWN_ROOTS = ('src/', 'lib/', 'libs/', 'crates/', 'packages/', 'pkg/', 'internal/', 'cmd/', 'app/', 'apps/', 'test/',
@@ -553,13 +553,14 @@ def evaluate_slop(parsed, title='', body='', known_ai_config_roots=()) -> dict:
 
     if any(unconditional_skip(ln) for ln in added_all) and not any(unconditional_skip(ln) for ln in removed_all):
         add('test_skip_or_only_introduced')
-    if test_files and not real_code and not other_files:
+    if test_files:
+        existing_tests = [f for f in test_files if not f['isNew'] and not f['isDeleted']]
         plus = [ln for f in test_files for ln in _added_text(f) if _ASSERT_RE.search(ln)]
-        minus = [ln for f in test_files for ln in f['removed'] if _ASSERT_RE.search(ln)]
-        dropped = any(f['isDeleted'] or any(_TEST_DEF_RE.search(ln) for ln in f['removed']) for f in test_files)
+        minus = [ln for f in existing_tests for ln in f['removed'] if _ASSERT_RE.search(ln)]
+        dropped = any(any(_TEST_DEF_RE.search(ln) for ln in f['removed']) for f in existing_tests)
         if minus and not plus and not dropped:
             add('test_assertion_deletion')
-        elif plus and all(_TAUTOLOGY_RE.search(ln) for ln in plus):
+        if plus and not minus and all(_TAUTOLOGY_RE.search(ln) for ln in plus):
             add('tautology_only_test_assertions')
     # Top-level folders and files this diff shows already exist; every path is folded once (linear in the diff).
     known = set(_KNOWN_ROOTS)

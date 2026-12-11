@@ -150,7 +150,7 @@ class SubmitWorkTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertIn('Author Credibility Passport', '\n'.join(out))
 
-            self.assertEqual(len(MCP_TOOLS), 26)
+            self.assertEqual(len(MCP_TOOLS), 27)
             mcp_res = handle_mcp_message({
                 'jsonrpc': '2.0',
                 'id': 25,

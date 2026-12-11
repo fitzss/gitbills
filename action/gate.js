@@ -7,34 +7,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {evaluatePreflight, evaluatePolicy, parsePolicy, parseVouchedTd, lookupVouchedTd, parseVouchComment, requestJson,
   cleanApiBase, cleanRepo, cleanOrigin, mdCode, displayText, MAX_DIFF_BYTES, POLICY_MAX_BYTES, POLICY_REMEDIATIONS,
-  VOUCH_FILES, VERSION, UVX_COMMAND, GitBillsError, provePullRequest, createAttestationFromProof, formatAttestationTrailer,
-  createObservationFromProof, postObservation, generateIdentity, findExecutable} from '../src/index.js';
+  VOUCH_FILES, VERSION, UVX_COMMAND, GitBillsError, provePullRequest, detectProveCommand, createAttestationFromProof,
+  formatAttestationTrailer, createObservationFromProof, postObservation, generateIdentity} from '../src/index.js';
 
-/** Deterministically detect a repository's native test command offline (for prove-command: "auto"). */
-export function detectProveCommand(cwd, env = process.env) {
-  const dir = typeof cwd === 'string' && cwd.trim() ? cwd : process.cwd();
-  const has = name => { try { return fs.existsSync(path.join(dir, name)); } catch { return false; } };
-  if (has('package.json')) {
-    try {
-      const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
-      const script = isObj(pkg?.scripts) && typeof pkg.scripts.test === 'string' ? pkg.scripts.test.trim() : '';
-      if (script && !/no test specified/i.test(script)) {
-        return {command: 'npm test', ecosystem: 'javascript'};
-      }
-    } catch { /* fall through */ }
-    if (has('test') || has('tests')) return {command: 'node --test', ecosystem: 'javascript'};
-  }
-  if (has('Cargo.toml')) return {command: 'cargo test', ecosystem: 'rust'};
-  if (has('go.mod')) return {command: 'go test ./...', ecosystem: 'go'};
-  if (has('pyproject.toml') || has('pytest.ini') || has('setup.cfg') || has('setup.py') || has('requirements.txt') || has('tests') || has('python/tests')) {
-    const pyTest = findExecutable('pytest', env);
-    if (pyTest) return {command: 'pytest -q', ecosystem: 'python'};
-    const testDir = has('python/tests') ? 'python/tests' : 'tests';
-    const pyPrefix = has('python/src') ? 'PYTHONPATH=python/src ' : (has('python') ? 'PYTHONPATH=python ' : '');
-    return {command: `${pyPrefix}python3 -m unittest discover -s ${testDir}`, ecosystem: 'python'};
-  }
-  return null;
-}
+export {detectProveCommand};
 
 export const MARKER = '<!-- gitbills-pr-gate -->';
 export const STATUS_CONTEXT = 'gitbills/pr-gate';
@@ -593,6 +569,9 @@ export async function runAction({env = process.env, fetchImpl = globalThis.fetch
           };
         } else if (proveVerdict === 'tautological_test' && failOnTautological) {
           extra.push('Execution proof (`prove-command`) returned `tautological_test` (test passed before the fix): blocked by `fail-on-tautological`.');
+          if (!verdict.startsWith('blocked_')) verdict = 'blocked_slop';
+        } else if (proveVerdict === 'no_tests_executed' && failOnTautological) {
+          extra.push('Execution proof (`prove-command`) returned `no_tests_executed` (test runner executed 0 tests): blocked by `fail-on-tautological`.');
           if (!verdict.startsWith('blocked_')) verdict = 'blocked_slop';
         } else if (proveVerdict === 'fix_failed' && failOnFixFailed) {
           extra.push('Execution proof (`prove-command`) returned `fix_failed` (tests failed on HEAD): blocked by `fail-on-fix-failed`.');

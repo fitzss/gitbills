@@ -9,8 +9,8 @@ import os
 import re
 import sys
 
-from .local import preflight_checkout
-from .prove import prove_checkout
+from .local import find_repo_root, preflight_checkout
+from .prove import detect_prove_command, prove_checkout
 from .endorse import verify_endorsement_chain
 from .credit import fetch_credit
 from .bill import fetch_bills, fetch_scout_bills
@@ -31,7 +31,7 @@ from .review import (PEER_REVIEW_PROTOCOL, REVIEW_REQUEST_PROTOCOL, create_peer_
                      run_adversarial_diff_review, verify_peer_review, verify_review_request)
 from .worker import fetch_worker_feed, load_repo_command_map, run_worker_tick
 from .init_repo import init_repository
-from .remote import clean_bounty_cmd, clean_bounty_credits, clean_bounty_ecosystem, clean_clearing_tx, clean_issue_url, clean_self_vouch_handle, clean_work_bill_id, clean_work_observation_id, clean_work_pr_ref, clean_work_summary, fetch_passport, fetch_remote_policy, fetch_standing, fetch_triage, fetch_work, fill_head_shas, post_bounty, post_self_vouch, remote_options, submit_work
+from .remote import clean_bounty_cmd, clean_bounty_credits, clean_bounty_ecosystem, clean_clearing_tx, clean_issue_url, clean_self_vouch_handle, clean_work_bill_id, clean_work_observation_id, clean_work_pr_ref, clean_work_summary, fetch_passport, fetch_remote_policy, fetch_standing, fetch_triage, fetch_work, fill_head_shas, post_bounty, post_self_vouch, prove_patch, remote_options, submit_work
 from .text import GitBillsError, ascii_json, decode_utf8, display_text, fail
 from .version import VERSION
 from .vouch import clean_login, clean_repo, parse_pr_ref, clean_sha
@@ -88,17 +88,19 @@ MCP_TOOLS = [
           'optionally filtered by repo and limit.',
           {'repo': _S, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100, 'default': 25},
            'origin': _str('Optional GitBills server origin URL')}, None, True, True),
-    _tool('gitbills_prove', "Run command (argv, no shell) in a temporary worktree of cwd: the change's test files alone must fail on the merge "
+    _tool('gitbills_prove', "Run command (argv, no shell), shell_command, or auto-detected test runner in a temporary worktree of cwd: the change's test files alone must fail on the merge "
           'base, and the change merged onto the base must pass. Returns gitbills-proof/1.',
           {'cwd': _str('Absolute path of a git checkout'),
            'command': {'type': 'array', 'items': {'type': 'string', 'minLength': 1, 'maxLength': 512}, 'minItems': 1, 'maxItems': 32},
+           'shell_command': _str('Optional shell test command (omit command and shell_command to auto-detect)'),
+           'auto': {'type': 'boolean', 'description': 'Auto-detect repository test command offline when command and shell_command are omitted'},
            'base': _S, 'test_files': {'type': 'array', 'items': _S, 'maxItems': 64},
            'timeout': {'type': 'integer', 'minimum': 1, 'maximum': 600, 'default': 120}, 'repo': _str('OWNER/REPO'),
            'sandbox': {'type': 'string', 'enum': ['none', 'bwrap', 'auto'],
                        'description': 'Optional kernel sandbox mode (none, bwrap, or auto; default none)'},
            'ro_binds': {'type': 'array', 'items': _S, 'maxItems': 32,
                         'description': 'Optional read-only directory paths mounted inside bwrap'}},
-          ['cwd', 'command'], False, False),
+          ['cwd'], False, False),
     _tool('gitbills_verify_bill', 'Verify a signed GitBill hop or multi-hop endorsement chain offline (valun-endorse/1, secp256k1 Basis '
           'Schnorr signatures, prev_hop_sha256 links, expiry, velocity_multiplier, and circular loop_closed set-off).',
           {'hops': {'type': 'array', 'items': {'type': 'object'}, 'minItems': 1, 'maxItems': 32,
@@ -394,6 +396,16 @@ MCP_TOOLS = [
            'force': {'type': 'boolean', 'description': 'Overwrite existing files (default false)'},
            'action_sha': _str('Optional 40-hex commit SHA to pin fitzss/gitbills Action')},
           ['cwd'], False, False),
+    _tool('gitbills_prove_patch', 'Submit a unified diff to the remote GitBills zero-network sandbox for pre-PR counterfactual FAIL->PASS execution proving (POST /pilot/v1/gitbills/patch-proofs).',
+          {'repo': _str('Target GitHub repository (OWNER/REPO)'),
+           'diff': _str('Unified diff patch to prove (non-empty, at most 65536 UTF-8 bytes)'),
+           'base_sha': _str('Optional 40-lowercase-hex base commit SHA'),
+           'test_command': _str('Optional explicit test command override (1..512 printable ASCII chars)'),
+           'bill_id': _str('Optional GitBills work/issue/scout bill ID'),
+           'wait_seconds': {'type': 'integer', 'minimum': 0, 'maximum': 35, 'default': 25,
+                            'description': 'Seconds to wait synchronously for sandbox completion (0 to 35, default 25)'},
+           'origin': _str('Optional GitBills server origin URL')},
+          ['repo', 'diff'], True, False),
 ]
 MCP_CORE_TOOLS = [next(t for t in MCP_TOOLS if t['name'] == name) for name in MCP_CORE_TOOL_NAMES]
 
@@ -524,6 +536,19 @@ def _call_tool(t, a, env, opener):
             mcp=bool(a.get('mcp', False)),
             agents_md=bool(a.get('agents_md', False)),
             pr_template=bool(a.get('pr_template', False)),
+        )
+    if name == 'gitbills_prove_patch':
+        origin = o['origin'] if a.get('origin') is None else clean_origin(a.get('origin'))
+        wait_seconds = 25 if a.get('wait_seconds') is None else a.get('wait_seconds')
+        return prove_patch(
+            repo=a.get('repo'),
+            diff=a.get('diff'),
+            base_sha=a.get('base_sha'),
+            test_command=a.get('test_command'),
+            bill_id=a.get('bill_id'),
+            wait_seconds=wait_seconds,
+            origin=origin,
+            opener=opener,
         )
     if name == 'gitbills_list_bounties':
         repo = a.get('repo')
@@ -1160,7 +1185,21 @@ def _call_tool(t, a, env, opener):
             return {'protocol': PEER_REVIEW_PROTOCOL, 'signed': True, 'posted': False, 'review': review, 'analysis': analysis}
         fail('invalid_field', 'action must be review, verify or list.')
     if name == 'gitbills_prove':
-        return prove_checkout(_abs_dir(a.get('cwd')), a.get('base'), a.get('command'), None, a.get('test_files'),
+        cwd = _abs_dir(a.get('cwd'))
+        if 'auto' in a and not isinstance(a['auto'], bool):
+            fail('invalid_field', 'auto must be a boolean.')
+        cmd = a.get('command')
+        shell_cmd = a.get('shell_command')
+        if a.get('auto') is True and (cmd is not None or shell_cmd is not None):
+            fail('invalid_field', 'auto cannot be combined with command or shell_command.')
+        if cmd is None and shell_cmd is None:
+            root = find_repo_root(cwd)
+            det = detect_prove_command(cwd, env)
+            if det is None and root and root != cwd:
+                det = detect_prove_command(root, env)
+            if det is not None:
+                shell_cmd = det['command']
+        return prove_checkout(cwd, a.get('base'), cmd, shell_cmd, a.get('test_files'),
                               120 if a.get('timeout') is None else a['timeout'], a.get('repo'), env,
                               sandbox='none' if a.get('sandbox') is None else a['sandbox'],
                               ro_binds=() if a.get('ro_binds') is None else a['ro_binds'])
