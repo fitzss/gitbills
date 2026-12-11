@@ -1,9 +1,3 @@
-// Basis-compatible Schnorr signatures over secp256k1 and BLAKE2b-256 in pure JavaScript (BigInt, zero dependencies).
-// Python twin: python/gitbills/schnorr.py.
-//   signature = a (33-byte compressed point k*G) || z (32 bytes, big-endian)
-//   e = blake2b256(a || message || public_key), read as a big-endian integer
-//   z = (k + e*s) mod N, retried until e < 2^255 and 0 < z < 2^255
-//   verified by z*G == a + e*X
 import {randomBytes as nodeRandomBytes} from 'node:crypto';
 import {fail} from './text.js';
 
@@ -61,7 +55,6 @@ export function bigIntToBytes(x, len) {
   return hexToBytes(x.toString(16).padStart(len * 2, '0'));
 }
 
-// ---- BLAKE2b (RFC 7693) ----
 const IV = new Uint32Array([
   0xf3bcc908, 0x6a09e667, 0x84caa73b, 0xbb67ae85, 0xfe94f82b, 0x3c6ef372, 0x5f1d36f1, 0xa54ff53a,
   0xade682d1, 0x510e527f, 0x2b3e6c1f, 0x9b05688c, 0xfb41bd6b, 0x1f83d9ab, 0x137e2179, 0x5be0cd19,
@@ -185,7 +178,6 @@ export function blake2b256(...parts) {
   return h.digest();
 }
 
-// ---- secp256k1 arithmetic (Jacobian coordinates; null is the point at infinity) ----
 const mod = (a, m = P) => {
   const r = a % m;
   return r < 0n ? r + m : r;
@@ -331,7 +323,6 @@ export function isValidPublicKey(pubkey) {
 
 const u32be = n => Uint8Array.of((n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff);
 
-/** Sign message (Uint8Array or UTF-8 string) with secret (Uint8Array(32) or 64-hex); returns 65-byte Uint8Array a || z. */
 export function schnorrSignBytes(message, secret, options = {}) {
   const msgBytes = message instanceof Uint8Array ? message
     : typeof message === 'string' ? utf8Bytes(message)
@@ -360,12 +351,10 @@ export function schnorrSignBytes(message, secret, options = {}) {
   }
 }
 
-/** Sign message (Uint8Array or UTF-8 string) with secret; returns 130-char lowercase hex signature. */
 export function schnorrSign(message, secret, options = {}) {
   return bytesToHex(schnorrSignBytes(message, secret, options));
 }
 
-/** Verify 65-byte Basis Schnorr signature over message (Uint8Array or UTF-8 string) and 33-byte pubkey. Never throws. */
 export function schnorrVerifyBytes(sig, message, pubkey) {
   try {
     if (!(sig instanceof Uint8Array) || sig.length !== 65 || (sig[0] !== 2 && sig[0] !== 3)) return false;
@@ -389,7 +378,6 @@ export function schnorrVerifyBytes(sig, message, pubkey) {
   }
 }
 
-/** Verify 130-hex (or 65-byte) Basis Schnorr signature against 66-hex (or 33-byte) pubkey. Never throws. */
 export function schnorrVerify(signature, message, pubkey) {
   try {
     const sig = signature instanceof Uint8Array ? signature

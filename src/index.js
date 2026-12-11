@@ -28,4 +28,5 @@ export * from './house.js';
 export * from './review.js';
 export * from './worker.js';
 export * from './init.js';
+export * from './guard.js';
 export {main} from './cli.js';

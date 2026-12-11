@@ -148,7 +148,7 @@ export function buildInitFiles({
   return out;
 }
 
-function assertSafeTargetPath(rootDir, relPath) {
+export function assertSafeTargetPath(rootDir, relPath) {
   const parts = relPath.split('/');
   let cur = rootDir;
   for (let i = 0; i < parts.length; i += 1) {

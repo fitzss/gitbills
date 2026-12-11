@@ -1,4 +1,3 @@
-// This machine: hardened git (see docs/security.md), files read without following links, the origin remote.
 import fs from 'node:fs';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
@@ -8,15 +7,12 @@ import {evaluatePreflight, cleanOrigin} from './preflight.js';
 import {POLICY_MAX_BYTES} from './policy.js';
 import {cleanRepo} from './vouch.js';
 
-// No prompts, locks, lazy fetch or transport (GIT_ALLOW_PROTOCOL=none holds on old git and over any protocol.*.allow).
 export const GIT_ENV = Object.freeze({GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1',
   GIT_ALLOW_PROTOCOL: 'none', GIT_PAGER: 'cat', PAGER: 'cat'});
-// No fsmonitor, hooks or index refresh, and submodules as one line (a recursive diff obeys the submodule's own config).
 export const GIT_PRE = Object.freeze(['-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${process.platform === 'win32' ? '//./NUL' : '/dev/null'}`,
   '-c', 'diff.autoRefreshIndex=false', '-c', 'diff.submodule=short']);
 const BASE_RE = /^[A-Za-z0-9_@][A-Za-z0-9._\/@{}~^+-]{0,254}$/;
 const SHA_RE = /^[0-9a-f]{40,64}$/;
-// Upstream first: after `gh repo fork --clone`, origin is the fork.
 export const AUTO_BASES = Object.freeze(['upstream/HEAD', 'upstream/main', 'upstream/master', 'origin/HEAD', 'origin/main', 'origin/master']);
 const GIT_TIMEOUT_MS = 60_000;
 
@@ -27,7 +23,6 @@ function inside(dir, root) {
   return rel === '' || !(rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel));
 }
 
-/** An executable (name + one of `exts`) from an absolute PATH entry outside `untrustedDirs` and any node_modules; or null. */
 export function findExecutable(name, env = process.env, untrustedDirs = [], exts = [process.platform === 'win32' ? '.exe' : '']) {
   const win = process.platform === 'win32';
   const roots = untrustedDirs.map(realOrNull).filter(Boolean);
@@ -47,7 +42,6 @@ export function findExecutable(name, env = process.env, untrustedDirs = [], exts
   return null;
 }
 
-/** {ok: true, bytes} | {ok: false, over?: true}: git with no shell, stdin closed, stderr dropped, hardened config. */
 export function runGit(git, args, {cwd, env = process.env, maxBytes = 4_194_304, pre = [], extraEnv = {}} = {}) {
   try {
     const bytes = execFileSync(git, [...GIT_PRE, ...pre, ...args], {
@@ -60,7 +54,6 @@ export function runGit(git, args, {cwd, env = process.env, maxBytes = 4_194_304,
   }
 }
 
-// Filter drivers the checkout's own config names (local or worktree scope) are switched off for this run.
 function filterNeutralizers(git, opts) {
   const r = runGit(git, ['config', '--show-scope', '--null', '--name-only', '--get-regexp', '^filter\\.'], {...opts, maxBytes: 65_536});
   if (!r.ok) return {pre: []};
@@ -76,7 +69,6 @@ function filterNeutralizers(git, opts) {
     '-c', `filter.${n}.process=`, '-c', `filter.${n}.required=false`])};
 }
 
-// Whether a folder between `within` and `file` is a link or junction (folders above `within` are the caller's choice).
 function linkBelow(within, file) {
   const rel = path.relative(within, path.dirname(file));
   if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return false;
@@ -88,7 +80,6 @@ function linkBelow(within, file) {
   return false;
 }
 
-/** A regular file's bytes ({bytes} | {error}), never through a link or junction, nor one below `within`; same inode as checked. */
 export function safeReadFile(file, maxBytes, {within = null} = {}) {
   let st;
   try { st = fs.lstatSync(file, {bigint: true}); } catch { return {error: 'missing'}; }
@@ -126,7 +117,6 @@ export const READ_ERRORS = Object.freeze({
   unreadable: 'the file cannot be read',
 });
 
-/** The nearest folder at or above `start` that holds .git (a folder or a worktree's file); null if none. */
 export function findRepoRoot(start) {
   let dir = path.resolve(start);
   for (let i = 0; i < 64; i++) {
@@ -138,10 +128,8 @@ export function findRepoRoot(start) {
   return null;
 }
 
-// A gitdir: or commondir target that stays on this machine: never a UNC, device (\\.\, \\?\) or other two-slash path.
 const localTarget = p => !/^[\\/]{2}|[?*\0]/.test(p) && !(process.platform === 'win32' && p.replace(/^[A-Za-z]:/, '').includes(':'));
 const REMOTE_RE = /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|ssh:\/\/git@github\.com(?::22)?\/|git@github\.com:|git:\/\/github\.com\/)([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9_.-]{1,100}?)(?:\.git)?\/?$/;
-/** owner/repo (lowercase) of the checkout's origin remote on github.com, read from .git/config (git is not run). */
 export function detectGithubRepo(root) {
   if (!root) return null;
   let gitDir = path.join(root, '.git');
@@ -174,7 +162,6 @@ export function detectGithubRepo(root) {
   return null;
 }
 
-/** A policy file from the working tree: the root AGENTS.md, or `file`: {text, source} | {text: null, source, error?}. */
 export function readPolicyFile(root, file = null) {
   const target = file ?? path.join(root, 'AGENTS.md');
   const label = file ?? 'AGENTS.md';
@@ -184,10 +171,8 @@ export function readPolicyFile(root, file = null) {
   return {text: decodeUtf8(r.bytes), source: label};
 }
 
-/** The repository path (a/b, forward slashes) of a file inside `root`; null outside it. */
 export const repoPath = (root, file) => (root && inside(file, root) ? path.relative(root, file).split(path.sep).join('/') || null : null);
 
-// A regular file as commit `rev` holds it (never a link or a submodule): {text, source} | {text: null} | {error, source}.
 function readTreeFile(git, opts, rev, file, maxBytes, label) {
   const ls = runGit(git, ['ls-tree', '-z', '--full-tree', rev, '--', file], {...opts, maxBytes: 65_536});
   if (!ls.ok) return {error: 'unreadable', source: label};
@@ -205,11 +190,6 @@ function readTreeFile(git, opts, rev, file, maxBytes, label) {
   return {text: decodeUtf8(blob.bytes), source: label};
 }
 
-/**
- * The diff a pull request would carry: from the merge base with `base` (or the first of a list that resolves, else
- * upstream's or origin's default branch) to HEAD. A base that is missing or holds HEAD is code 2, never an empty diff.
- * policy: true also reads AGENTS.md as the base commit holds it.
- */
 export function collectGitDiff({cwd, base = null, head: headOption = null, env = process.env, maxBytes, policy = false}) {
   const root = findRepoRoot(cwd) ?? cwd;
   const git = findExecutable('git', env, [cwd, root, process.cwd()]);
@@ -269,7 +249,6 @@ export function collectGitDiff({cwd, base = null, head: headOption = null, env =
   return out;
 }
 
-// AI-config files and folders the base tree already tracks at its root (their upkeep is maintenance, not slop).
 function aiConfigRoots(git, ref, opts) {
   const r = runGit(git, ['ls-tree', '-z', '--full-tree', ref], {...opts, maxBytes: 4_194_304});
   if (!r.ok) return [];
@@ -289,7 +268,6 @@ function aiConfigRoots(git, ref, opts) {
 }
 
 const PAUSE = new Int32Array(new SharedArrayBuffer(4));
-/** Standard input, at most max + 1 bytes: {bytes} or {over: true}. A non-blocking stdin is polled every 20 ms. */
 export function readStdinBounded(max) {
   const chunks = [];
   let total = 0;
@@ -309,7 +287,6 @@ export function readStdinBounded(max) {
   return {bytes: Buffer.concat(chunks, total)};
 }
 
-/** Preflight this checkout in one call: collectGitDiff, the base's AGENTS.md (or `policyFile`) and the origin remote. */
 export function preflightCheckout({cwd = process.cwd(), base = null, head = null, title = '', body = '', repo = null, prNumber = null,
   policyFile = null, noPolicy = false, requireLinkedIssue = false, env = process.env} = {}) {
   const root = findRepoRoot(cwd) ?? cwd;

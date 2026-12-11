@@ -1,5 +1,3 @@
-// Unified diff parsing shared by the security scan, the slop heuristics and the AGENTS.md policy check.
-// Hunks are read by their declared line counts, so a changed line that looks like a header is still a changed line.
 import {decodeUtf8} from './text.js';
 
 export const MAX_DIFF_BYTES = 1_048_576;
@@ -11,7 +9,6 @@ const META_RE = /^(?:index |similarity index |dissimilarity index |old mode |new
 const GIT_ESCAPES = {a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, '\\': 92};
 const MAX_PROBLEMS = 16;
 
-/** A path from a diff header: git's C-quoting undone (octal bytes read as UTF-8), a/ or b/ dropped; null for /dev/null. */
 export function unquotePath(raw, strip = true) {
   let s = raw;
   if (s.startsWith('"')) {
@@ -49,7 +46,6 @@ function newFile(oldPath, newPath) {
     oldMode: null, newMode: null, sawOld: false, sawNew: false, hunks: 0, added: [], removed: [], context: []};
 }
 
-/** Files with added (text, new-file line), removed and context lines, modes and flags. Never throws. */
 export function parseDiff(text) {
   const lines = String(text ?? '').split('\n');
   const files = [];
@@ -147,10 +143,8 @@ export function parseDiff(text) {
   return {files, paths, linesAdded, linesRemoved, problems};
 }
 
-// Plain code-unit order (Python's default string order differs only past U+FFFF, which no sane path holds).
 export const byUnits = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
-// Path classes.
 const TEST_PATH_RE = /(?:^|\/)(?:tests?|__tests__|specs?|e2e|fixtures?|testdata)\/|(?:\.test\.|\.spec\.|_test\.|(?:^|\/)test_)[^/]*$/i;
 const DOC_PATH_RE = /\.(?:md|mdx|markdown|rst|txt|adoc)$|(?:^|\/)docs?\//i;
 const WORKFLOW_PATH_RE = /(?:^|\/)\.github\/workflows\/[^/]+\.ya?ml$|(?:^|\/)action\.ya?ml$/i;
@@ -161,7 +155,6 @@ export const isPackageJsonPath = p => /(?:^|\/)package\.json$/.test(p ?? '');
 export const isPythonPath = p => /\.py$/i.test(p ?? '');
 export const isJsPath = p => /\.[cm]?[jt]sx?$/i.test(p ?? '');
 
-/** A path that escapes the repository or writes into .git: absolute, drive-lettered, backslashed, `..`, control chars. */
 export function isUnsafePath(p) {
   if (typeof p !== 'string' || !p) return true;
   if (p.startsWith('/') || p.includes('\\') || /^[A-Za-z]:/.test(p) || /[\x00-\x1f\x7f]/.test(p)) return true;

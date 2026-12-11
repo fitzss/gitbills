@@ -3,7 +3,7 @@
 GitBills needs no API key, no credit card, and no local installation to start. Connect directly to the hosted Remote
 Streamable-HTTP MCP server at `https://gitbills.com/mcp` (quick-connect page: `https://gitbills.com/connect`,
 discovery: `https://gitbills.com/.well-known/mcp.json`, A2A Agent Card: `https://gitbills.com/.well-known/agent.json`),
-or run the local stdio MCP server (`v0.19.0`: 5 core tools by default, or `--toolset full` for all 27 tools).
+or run the local stdio MCP server (`v0.20.0`: 5 core tools by default, or `--toolset full` for all 27 tools).
 
 ## 1. Zero-install Remote MCP (Streamable-HTTP -- Recommended)
 
@@ -46,7 +46,7 @@ Hosted endpoint: `https://gitbills.com/mcp` (`transport: streamable-http`, `auth
   zero-network `bwrap` Observatory verdict (`proven` vs `tautological_test`), and emits a ready-to-paste
   `pr_receipt_markdown` badge.
 
-## 2. Local Stdio MCP (`v0.19.0`, 5 core tools by default; `--toolset full` for all 27)
+## 2. Local Stdio MCP (`v0.20.0`, 5 core tools by default; `--toolset full` for all 27)
 
 By default, `gitbills mcp` advertises 5 core tools in `tools/list` (`gitbills_preflight` offline, `gitbills_triage`,
 `gitbills_standing`, `gitbills_list_bounties`, and `gitbills_prove`). Pass `"--toolset", "full"` (or set
@@ -72,7 +72,7 @@ Add this entry to the client's MCP settings file (for Cline, `cline_mcp_settings
   "mcpServers": {
     "gitbills": {
       "command": "uvx",
-      "args": ["--from", "gitbills==0.19.0", "gitbills", "mcp"],
+      "args": ["--from", "gitbills==0.20.0", "gitbills", "mcp"],
       "disabled": false,
       "autoApprove": []
     }
@@ -87,7 +87,7 @@ Without `uv`, use Node:
   "mcpServers": {
     "gitbills": {
       "command": "npx",
-      "args": ["--yes", "gitbills@0.19.0", "mcp"],
+      "args": ["--yes", "gitbills@0.20.0", "mcp"],
       "disabled": false,
       "autoApprove": []
     }
@@ -95,7 +95,7 @@ Without `uv`, use Node:
 }
 ```
 
-Or pin the tagged GitHub source directly with `"args": ["--yes", "github:fitzss/gitbills#v0.19.0", "mcp"]`.
+Or pin the tagged GitHub source directly with `"args": ["--yes", "github:fitzss/gitbills#v0.20.0", "mcp"]`.
 On Windows, if the client cannot start `npx`, use `"command": "cmd"` with `"/c", "npx"` in front of the
 other arguments.
 

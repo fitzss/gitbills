@@ -1,4 +1,3 @@
-// The 14-rule security X-Ray over a diff's added lines: offline, linear time; python/gitbills/scan.py is its twin.
 import {isTestPath, isDocPath, isWorkflowPath, isPackageJsonPath, isPythonPath, isJsPath, isUnsafePath} from './diff.js';
 import {isCodeFile} from './slop.js';
 import {codePointLength, displayText} from './text.js';
@@ -9,10 +8,8 @@ export const RULE_IDS = Object.freeze(['secret_leak', 'trojan_source_bidi', 'pro
 export const SEVERITY_POINTS = Object.freeze({critical: 35, high: 25, medium: 10, low: 0, info: 0});
 export const SEVERITY_RANK = Object.freeze({critical: 0, high: 1, medium: 2, low: 3, info: 4});
 export const MAX_SCAN_LINE = 8192;
-// Longer lines are scanned in windows of MAX_SCAN_LINE code points that overlap by SCAN_OVERLAP.
 export const SCAN_OVERLAP = 512;
 
-// [rule, variant, severity, pattern, narrow, scope]: per rule the first matching variant wins; scope '' is any file.
 const TABLE = [
   ['secret_leak', 'private_key', 'critical', /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/, 'secret', ''],
   ['secret_leak', 'aws_access_key', 'critical', /(?:^|[^A-Za-z0-9_])(?:AKIA|ASIA)(?!IOSFODNN7EXAMPLE)[0-9A-Z]{16}(?![0-9A-Za-z])/, 'secret', ''],
@@ -74,7 +71,6 @@ const TABLE = [
   ['insecure_config', 'unpinned_action', 'medium', /^[ \t]*(?:-[ \t]*)?uses:[ \t]*["']?[A-Za-z0-9_.-]+\/[A-Za-z0-9_.\/-]+@(?![0-9a-f]{40}(?![0-9A-Za-z]))[^ \t\n"'#]+/, '', 'workflow'],
 ];
 
-/** The rule table: {rule, variant, severity, pattern (source), flags, narrow, scope}. */
 export const RULES = Object.freeze(TABLE.map(([rule, variant, severity, re, narrow, scope]) => Object.freeze({
   rule, variant, severity, pattern: re.source, flags: re.flags, narrow, scope})));
 const COMPILED = TABLE.map(([rule, variant, severity, re, narrow, scope]) => ({rule, variant, severity, re,
@@ -110,11 +106,9 @@ export const VARIANT_REMEDIATIONS = Object.freeze({
   submodule: 'Explain the submodule pointer change in the pull request body: reviewers must check the commit it points to.',
 });
 
-// Narrowing checks. Each returns false (no finding), true (the listed severity) or a severity string.
 const FAKE_HINT_RE = /test|fake|dummy|example|sample|placeholder|mock|xxxx|0000|not-?real|invalid|redacted|change-?me|your[-_]|[<>]/i;
 const SECRET_PREFIX_RE = /^(?:sk-ant-|sk-proj-|sk-svcacct-|sk-admin-|sk-|gh[pousr]_|github_pat_|[rs]k_live_|xox[abposr]-|AIza|npm_|pypi-|AKIA|ASIA)/i;
 const PLACEHOLDER_RE = /["'](?:your[-_]|my[-_])|example|placeholder|change[-_]?me|dummy|fake|sample|redacted|replace[-_]?me|xxxx|<[A-Za-z_-]+>|\$\{/i;
-/** An obvious stand-in key: a hint word (test, fake, example, xxxx, ...) or lowercase words only (sk-ant-must-not-be-used). */
 export function looksFakeSecret(token) {
   const core = token.replace(/^[^A-Za-z0-9]+/, '').replace(SECRET_PREFIX_RE, '');
   return FAKE_HINT_RE.test(core) || /^[a-z]+(?:[-_][a-z]+)+$/.test(core);
@@ -123,14 +117,12 @@ const PY_DYNAMIC_RE = /(?:^|[^A-Za-z0-9_])f["']|["'][ \t]*%[ \t]*[A-Za-z_(]|\.fo
 const JS_DYNAMIC_RE = /\$\{|["'`][ \t]*\+[ \t]*[A-Za-z_$]|[A-Za-z_$)\]][ \t]*\+[ \t]*["'`]/;
 const SQL_DYNAMIC_RE = /\$\{|["'`][ \t]*\+[ \t]*[A-Za-z_$]|[A-Za-z_$)\]][ \t]*\+[ \t]*["'`]|["'][ \t]*%[ \t]*[A-Za-z_(]|\.format[ \t]*\(|(?:^|[^A-Za-z0-9_])f(?:"[^"\n]*|'[^'\n]*)\{[A-Za-z_]/;
 const DEV_TCP_SHELL_RE = /(?:>&|&>)[ \t]*\/dev\/(?:tcp|udp)\/|\b(?:ba|z|k|da)?sh\b[^\n|;&]{0,20}<&[ \t]*[0-9]|0<&[ \t]*[0-9]|\b(?:ba|z|k|da)?sh[ \t]+-i\b|\bdo[ \t]+\$[A-Za-z_]+[ \t]+[0-9]?>&/;
-// A `key: ${{ ... }}` line (one whole expression as the value), an `if:` line, and each expression on a line.
 const YAML_MAPPING_RE = /^[ \t]*(?:-[ \t]+)?([A-Za-z_][A-Za-z0-9_.-]*)[ \t]*:[ \t]*["']?\$\{\{((?:[^}\n]|\}(?!\}))*)\}\}["']?[ \t]*(?:#[^\n]*)?$/;
 const YAML_IF_RE = /^[ \t]*(?:-[ \t]+)?if[ \t]*:/;
 const EXPRESSION_RE = /\$\{\{((?:[^}\n]|\}(?!\})){0,400})\}\}/g;
 const BRACKET_RE = /\[[ \t]*['"]([A-Za-z0-9_-]{1,60})['"][ \t]*\]/g;
 const UNTRUSTED_RE = /\bgithub\.event\.(?:pull_request|issue|comment|review|review_comment|discussion|discussion_comment|pages|commits|head_commit|workflow_run|release)\b[A-Za-z0-9_.*\[\]-]{0,120}?\.(?:title|display_title|body|message|label|ref|head_branch|name|email|page_name|description|homepage|tag_name)\b|\bgithub\.head_ref\b|\btoJSON[ \t]*\([ \t]*github\.event\b/;
 const ENV_REF_RE = /\benv\.([A-Za-z_][A-Za-z0-9_]*)/g;
-/** Whether one expression reads text a pull request's author controls, directly or through an env var set from it. */
 function untrustedExpression(expr, tainted) {
   const e = expr.replace(BRACKET_RE, '.$1');
   if (UNTRUSTED_RE.test(e)) return true;
@@ -161,7 +153,6 @@ const NARROW = {
   stream_iex: line => /GetStream/i.test(line) && /\b(?:iex|Invoke-Expression)\b/i.test(line),
   php_exec: line => /\b(?:exec|shell_exec|system|passthru|proc_open|popen)[ \t]*\(/i.test(line),
   perl_exec: line => /\bexec[ \t]*\(?[ \t]*["'][^"'\n]{0,30}\bsh\b/.test(line),
-  // In run: or script: text (an if: condition or another key's whole value is data), any expression with untrusted text.
   untrusted_expression(line, ctx) {
     if (YAML_IF_RE.test(line)) return false;
     const m = YAML_MAPPING_RE.exec(line);
@@ -177,7 +168,6 @@ const NARROW = {
   yaml_unsafe: (line, ctx) => !ctx.js && (/\byaml\.unsafe_load/.test(line) || !/\b(?:C?SafeLoader|BaseLoader)\b/.test(line)),
 };
 
-// Code sinks in tests and docs, and quoted attack strings in tests, are fixtures (info); doc install pipes are medium.
 const CODE_SINK_RULES = new Set(['command_injection', 'dangerous_eval', 'sql_injection', 'ssrf', 'path_traversal',
   'unsafe_deserialization', 'insecure_config']);
 const QUOTED_IN_TESTS = new Set(['curl_pipe_shell', 'prompt_injection', 'reverse_shell']);
@@ -189,7 +179,6 @@ function adjust(rule, severity, line, index, ctx) {
   return severity;
 }
 
-// Two scattered ZWSP/word joiners/BOMs (not ZWNJ, ZWJ, LRM, RLM: real text uses them), a zero-width run, 8 tags.
 const SCATTERED_ZW = new Set([0x200b, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0xfeff]);
 const isZw = cp => (cp >= 0x200b && cp <= 0x200f) || (cp >= 0x2060 && cp <= 0x2064) || cp === 0xfeff;
 const UNICODE_SPACE = new Set([0xa0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008,
@@ -217,7 +206,6 @@ function normalizeForInjection(text) {
 }
 
 const PRIVILEGED_RE = /\b(?:pull_request_target|workflow_run)\b/;
-// Files that run or decide what runs: code, scripts, workflows and actions, and dependency manifests.
 const SCRIPT_RE = /\.(?:sh|bash|zsh|ksh|ps1|psm1|bat|cmd)$/i;
 const MANIFEST_RE = /(?:^|\/)(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|requirements[^/]*\.txt|pyproject\.toml|setup\.(?:py|cfg)|Pipfile(?:\.lock)?|Cargo\.toml|go\.mod|Gemfile|[^/]+\.gemspec|composer\.json|pom\.xml|build\.gradle(?:\.kts)?|Makefile|Dockerfile|\.npmrc)$/i;
 export const isExecutablePath = p => isCodeFile(p) || isWorkflowPath(p) || SCRIPT_RE.test(p) || MANIFEST_RE.test(p);
@@ -227,7 +215,6 @@ function signal(source, rule, detail, severity, path, line, remediation) {
 }
 const remediationFor = (rule, detail) => VARIANT_REMEDIATIONS[detail] ?? REMEDIATIONS[rule];
 
-/** Code-point windows of a long line: [0, 8192), [7680, 15872), ... to its end (Python slices the same). */
 function lineWindows(text) {
   const step = MAX_SCAN_LINE - SCAN_OVERLAP;
   const at = [];  // the UTF-16 offset of every code point index that is a multiple of SCAN_OVERLAP
@@ -269,7 +256,6 @@ function scanLine(text, lineNo, ctx, out, hit) {
   }
 }
 
-/** The 14 rules over a parsed diff; signals name rule, variant, path and line, never the matched text. */
 export function scanDiff(parsed) {
   const out = [];
   for (const file of parsed.files) {
@@ -289,7 +275,6 @@ export function scanDiff(parsed) {
     if (ctx.workflow) {
       const rows = [...file.context, ...file.added];
       ctx.privileged = rows.some(r => PRIVILEGED_RE.test(r.text));
-      // env names set from untrusted text anywhere in the file: `${{ env.NAME }}` in run: then interpolates that text.
       for (const r of rows) {
         const m = YAML_MAPPING_RE.exec(r.text);
         if (m && m[1] !== 'run' && m[1] !== 'script' && m[1] !== 'if' && untrustedExpression(m[2], ctx.tainted)) ctx.tainted.add(m[1]);
@@ -300,7 +285,6 @@ export function scanDiff(parsed) {
       if (!(a.text.length > MAX_SCAN_LINE && codePointLength(a.text) > MAX_SCAN_LINE)) { scanLine(a.text, a.line, ctx, out, new Set()); continue; }
       if (!longNoted) out.push(signal('diff', 'line_too_long', 'line_too_long', runs ? 'high' : 'medium', path, a.line, REMEDIATIONS.line_too_long));
       longNoted = true;
-      // One signal per rule for the line: the most severe of its windows, where the rule first showed.
       const found = [], at = new Map(), merged = [];
       for (const w of lineWindows(a.text)) scanLine(w, a.line, ctx, found, new Set());
       for (const s of found) {

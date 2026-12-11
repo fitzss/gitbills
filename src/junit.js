@@ -1,9 +1,4 @@
-// JUnit XML (--junit) output for `gitbills preflight`.
-// Zero-dependency, deterministic, and byte-for-byte identical with python/gitbills/junit.py.
-// Any CI system (GitHub Actions test reporters, GitLab CI, Jenkins, CircleCI) can ingest it natively.
 
-// Strip characters illegal in XML 1.0: U+0000..U+0008, U+000B, U+000C, U+000E..U+001F, plus lone surrogates.
-// Tab, LF and CR are legal and kept; valid astral (surrogate-pair) characters are legal and kept.
 function stripIllegalXmlChars(s) {
   let out = '';
   for (let i = 0; i < s.length; i++) {
@@ -21,7 +16,6 @@ function stripIllegalXmlChars(s) {
   return out;
 }
 
-// Strict XML 1.0 escaping of `&`, `<`, `>`, `"` and `'` (used in both text and attribute positions).
 function escapeXml(value) {
   return stripIllegalXmlChars(String(value))
     .replace(/&/g, '&amp;')
@@ -31,7 +25,6 @@ function escapeXml(value) {
     .replace(/'/g, '&apos;');
 }
 
-// Flatten a preflight report into JUnit findings: security signals, then slop reasons, then policy violations.
 function collectFindings(report) {
   const findings = [];
   for (const s of report.signals ?? []) {
@@ -46,9 +39,6 @@ function collectFindings(report) {
   return findings;
 }
 
-// Produce valid JUnit XML for a preflight report.
-// A zero-finding `ready` report emits a single passing `<testcase name="gitbills.preflight" classname="gitbills"/>`;
-// every finding emits its own `<testcase>` carrying a `<failure type="..." message="..."/>`.
 export function formatPreflightJunit(report) {
   const findings = collectFindings(report);
   const tests = findings.length > 0 ? findings.length : 1;

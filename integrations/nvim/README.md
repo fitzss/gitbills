@@ -15,7 +15,7 @@ list, and copies PR receipts into your clipboard register.
   config = function()
     require('gitbills').setup({
       -- Default command (pinned to the release):
-      -- cmd = { 'uvx', '--from', 'gitbills==0.19.0', 'gitbills' },
+      -- cmd = { 'uvx', '--from', 'gitbills==0.20.0', 'gitbills' },
       -- Optional extra arguments passed to every invocation:
       -- args = { '--base', 'origin/main' },
     })
@@ -49,7 +49,7 @@ Clone or symlink `integrations/nvim` under
 
 ```lua
 require('gitbills').setup({
-  cmd = { 'npx', '--yes', 'github:fitzss/gitbills#v0.19.0' },
+  cmd = { 'npx', '--yes', 'github:fitzss/gitbills#v0.20.0' },
   args = { '--base', 'origin/main' },
 })
 ```

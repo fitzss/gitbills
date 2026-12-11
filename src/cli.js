@@ -53,6 +53,7 @@ import {DEFAULT_REVIEW_REWARD_UNITS, PEER_REVIEW_ID_RE, PEER_REVIEW_PROTOCOL, RE
 import {fetchWorkerFeed, formatNodeRunTerminal, formatWorkerFeedTerminal, formatWorkerRunTerminal, loadRepoCommandMap,
   runNode, runWorkerLoop, runWorkerTick} from './worker.js';
 import {formatInitMarkdown, formatInitTerminal, initRepository} from './init.js';
+import {formatGuardMarkdown, formatGuardTerminal, guardStatus, installGuard, runGuardCheck, uninstallGuard} from './guard.js';
 import {collectGitDiff, detectGithubRepo, findExecutable, findRepoRoot, readPolicyFile, readStdinBounded, repoPath, safeReadFile,
   READ_ERRORS} from './local.js';
 import {asciiJson, decodeUtf8, displayText, fail, GitBillsError} from './text.js';
@@ -92,6 +93,7 @@ Usage:
   gitbills clear [status | tick | scorecard | solve <FILE|-> | verify <FILE|-> | settle-residual | verify-residual <FILE|-> | residuals] [--json]
   gitbills credit [HANDLE] [--json]
   gitbills hook [install | uninstall | status] [--hook pre-push|pre-commit] [--force] [--json]
+  gitbills guard [install | check | status | uninstall] [--cwd DIR] [--dry-run] [--strict] [--git-hook [pre-commit|pre-push]] [--agents-md] [--claude-only | --cursor-only] [--json | --markdown]
   gitbills mcp [--toolset core|full]
 
 preflight and prove run offline and send nothing. policy OWNER/REPO, triage, receipt and standing read gitbills.com
@@ -190,6 +192,27 @@ Exit 0: attested, listed or valid; 1: proof not proven, missing identity, invali
   hook: `Usage: gitbills hook [install | uninstall | status] [--hook pre-push|pre-commit] [--force] [--cwd DIR] [--json]
 Install, remove or inspect the local GitBills git hook (# gitbills-managed-hook/1, default pre-push).
 Exit 0: done; 1: unmanaged hook already exists (pass --force on install); 2: invalid flags, not a git repo, or symlinked hooks.`,
+  guard: `Usage: gitbills guard [install | check | status | uninstall] [options]
+Zero-dependency offline anti-reward-hacking & counterfactual FAIL -> PASS guard (gitbills-guard/1) for Claude Code, Cursor, Codex and Git.
+  --cwd DIR          target repository / project root (default: current directory)
+  --dry-run          compute planned changes without writing disk
+  --uninstall        remove only gitbills-managed guard hooks, rules, skills and blocks
+  --status           inspect installed guard hooks, skills and rules
+  --check            run static test-integrity audit + scoped worktree FAIL -> PASS check
+  --git-hook [TYPE]  also install local git hook (pre-commit or pre-push, default pre-commit)
+  --agents-md        idempotently append <!-- gitbills-guard:start --> block to AGENTS.md
+  --claude-only | --cursor-only   filter installation targets
+  --strict           hard-block PASS -> PASS even without fix: intent
+  --claude-hook | --claude-stop   read Claude Code PreToolUse / Stop JSON from stdin
+  --intent, --title  explicit commit/PR intent hint for check
+  --diff FILE|-      run <1ms offline auditTestIntegrity on a unified diff
+  --base REF         base git ref for check
+  --test CMD         explicit test command override for check
+  --no-exec          run <1ms deterministic auditTestIntegrity only
+  --timeout SEC      wall-time cap per test phase in seconds (default 25, 1..300)
+  --force            replace an unmanaged git hook when --git-hook is used
+  --json | --markdown
+Exit 0: installed, clean or proven; 1: unmanaged git hook; 2: reward-hacking / counterfactual block or bad usage.`,
   id: `Usage: gitbills id [show] [--identity FILE] [--json]
        gitbills id init [--handle HANDLE] [--register] [--force] [--identity FILE] [--json]
        gitbills id sign <MESSAGE> [--identity FILE] [--json]
@@ -269,7 +292,7 @@ Exit 0: fetched or completed; 1: missing identity or remote failure; 2: bad usag
 };
 
 const USAGE_CODES = new Set(['usage', 'invalid_repo', 'invalid_pr', 'invalid_login', 'invalid_sha', 'invalid_field',
-  'invalid_diff', 'diff_too_large', 'invalid_options', 'git_failed', 'policy_unreadable']);
+  'invalid_diff', 'diff_too_large', 'invalid_options', 'git_failed', 'policy_unreadable', 'unsafe_path']);
 const usage = message => { throw new GitBillsError('usage', message); };
 
 function parseArgs(args, {values = [], bools = [], multi = []}) {
@@ -1801,6 +1824,87 @@ async function cmdHook(args, ctx) {
   return code;
 }
 
+const GUARD_ACTIONS = ['install', 'check', 'status', 'uninstall'];
+function normalizeGuardArgs(args) {
+  const out = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--') { out.push(...args.slice(i)); break; }
+    if (args[i] === '--git-hook') {
+      const next = args[i + 1];
+      if (next !== undefined && !next.startsWith('-') && !GUARD_ACTIONS.includes(next)) { out.push(`--git-hook=${next}`); i++; }
+      else out.push('--git-hook=pre-commit');
+      continue;
+    }
+    out.push(args[i]);
+  }
+  return out;
+}
+
+async function cmdGuard(args, ctx) {
+  const {opts, pos} = parseArgs(normalizeGuardArgs(args), {
+    values: ['--cwd', '--git-hook', '--intent', '--title', '--diff', '--base', '--test', '--timeout'],
+    bools: ['--dry-run', '--uninstall', '--status', '--check', '--agents-md', '--claude-only', '--cursor-only',
+      '--strict', '--claude-hook', '--claude-stop', '--no-exec', '--force', '--json', '--markdown'],
+  });
+  if (opts['--help']) { ctx.out(HELP.guard); return 0; }
+  if (pos.length > 1) usage(`unexpected argument ${displayText(pos[1], 60)}`);
+  for (const g of [['--json', '--markdown'], ['--claude-only', '--cursor-only'], ['--claude-hook', '--claude-stop'],
+    ['--diff', '--base'], ['--uninstall', '--status', '--check']]) exclusive(opts, g);
+  let action;
+  if (pos.length === 1) {
+    if (!GUARD_ACTIONS.includes(pos[0])) usage(`unknown guard action ${displayText(pos[0], 60)} (expected install, check, status or uninstall)`);
+    if ((pos[0] !== 'uninstall' && opts['--uninstall']) || (pos[0] !== 'status' && opts['--status'])
+      || (pos[0] !== 'check' && (opts['--check'] || opts['--claude-hook'] || opts['--claude-stop']))) {
+      usage('conflicting guard action flags');
+    }
+    action = pos[0];
+  } else if (opts['--uninstall']) action = 'uninstall';
+  else if (opts['--status']) action = 'status';
+  else if (opts['--check'] || opts['--claude-hook'] || opts['--claude-stop']) action = 'check';
+  else action = 'install';
+
+  const workDir = path.resolve(ctx.cwd, opts['--cwd'] ?? '.');
+  if (action !== 'check') {
+    const common = {cwd: workDir, gitHook: opts['--git-hook'] ?? null, claudeOnly: Boolean(opts['--claude-only']),
+      cursorOnly: Boolean(opts['--cursor-only']), env: ctx.env};
+    const r = action === 'install'
+      ? installGuard({...common, dryRun: Boolean(opts['--dry-run']), strict: Boolean(opts['--strict']),
+        agentsMd: Boolean(opts['--agents-md']), force: Boolean(opts['--force'])})
+      : action === 'uninstall' ? uninstallGuard({...common, dryRun: Boolean(opts['--dry-run'])}) : guardStatus(common);
+    if (opts['--json']) ctx.out(asciiJson(r));
+    else if (opts['--markdown']) ctx.out(formatGuardMarkdown(r));
+    else if (!r.ok) ctx.err(formatGuardTerminal(r));
+    else ctx.out(formatGuardTerminal(r));
+    return r.exit_code;
+  }
+
+  if (opts['--timeout'] !== undefined && (!/^[0-9]{1,3}$/.test(opts['--timeout']) || Number(opts['--timeout']) < 1 || Number(opts['--timeout']) > 300)) {
+    usage('--timeout must be 1 to 300 seconds');
+  }
+  if (opts['--diff'] === '-' && (opts['--claude-hook'] || opts['--claude-stop'])) {
+    usage('--diff - cannot be combined with --claude-hook or --claude-stop');
+  }
+  const diffText = opts['--diff'] !== undefined ? readInput(opts['--diff'], ctx, MAX_DIFF_BYTES, '--diff') : null;
+  let stdinText = null;
+  if (opts['--claude-hook'] || opts['--claude-stop']) {
+    const sr = ctx.readStdin(65_536);
+    stdinText = sr.over ? '' : decodeUtf8(sr.bytes);
+  }
+  const r = await runGuardCheck({
+    cwd: workDir, strict: Boolean(opts['--strict']), claudeHook: Boolean(opts['--claude-hook']),
+    claudeStop: Boolean(opts['--claude-stop']), gitHook: opts['--git-hook'] !== undefined, stdinText,
+    intent: opts['--intent'] ?? null, title: opts['--title'] ?? null, diff: diffText, base: opts['--base'] ?? null,
+    testCommand: opts['--test'] ?? null, noExec: Boolean(opts['--no-exec']), timeout: Number(opts['--timeout'] ?? 25), env: ctx.env,
+  });
+  if (r.stderr) ctx.err(r.stderr);
+  if (opts['--json']) ctx.out(asciiJson(r));
+  else if (opts['--markdown']) ctx.out(formatGuardMarkdown(r));
+  else if (!r.stderr && !((opts['--claude-hook'] || opts['--claude-stop']) && ['ignored_command', 'skipped_env', 'clean_empty', 'static_clean'].includes(r.verdict))) {
+    ctx.out(formatGuardTerminal(r));
+  }
+  return r.exit_code;
+}
+
 async function cmdId(args, ctx) {
   const {opts, pos} = parseArgs(args, {
     values: ['--handle', '--identity', '--login', '--gist'],
@@ -2291,7 +2395,7 @@ async function cmdMcp(args, ctx) {
 
 const COMMANDS = {init: cmdInit, preflight: cmdPreflight, policy: cmdPolicy, triage: cmdTriage, receipt: cmdReceipt, vouch: cmdVouch, standing: cmdStanding, passport: cmdPassport, 'self-vouch': cmdSelfVouch, 'post-bounty': cmdPostBounty, 'submit-work': cmdSubmitWork, work: cmdWork,
   prove: cmdProve, 'prove-patch': cmdProvePatch, attest: cmdAttest, observatory: cmdObservatory, observe: cmdObserve, 'verify-request': cmdVerifyRequest,
-  review: cmdReview, house: cmdHouse, node: cmdNode, hook: cmdHook, id: cmdId, endorse: cmdEndorse, bill: cmdBill, clear: cmdClear,
+  review: cmdReview, house: cmdHouse, node: cmdNode, hook: cmdHook, guard: cmdGuard, id: cmdId, endorse: cmdEndorse, bill: cmdBill, clear: cmdClear,
   challenge: cmdChallenge, scout: cmdScout, worker: cmdWorker, credit: cmdCredit, mcp: cmdMcp};
 
 export async function main(argv, io = {}) {

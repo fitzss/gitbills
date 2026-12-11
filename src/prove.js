@@ -1,5 +1,3 @@
-// gitbills prove: the change's test files alone must fail on the merge base and the change merged onto the base must
-// pass, both in a temporary detached worktree (the checkout is never touched). Twin: python/gitbills/prove.py.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,14 +12,12 @@ import {UVX_COMMAND} from './version.js';
 export const PROOF_PROTOCOL = 'gitbills-proof/1';
 const WIN = process.platform === 'win32';
 
-/** {test_files, impl_files}: the named test files, else files in a test folder or named like a test. */
 export function classifyProofFiles(paths, testFiles = null) {
   const isTest = p => (testFiles?.length ? testFiles.includes(p) : /(?:^|\/)(?:tests?|__tests__|specs?|mdtest|testdata|benches)\//i.test(p)
     || /[._-](?:tests?|specs?)\.[A-Za-z0-9]+$|^test_[^/]+\.[A-Za-z0-9]+$/i.test(p.split('/').pop()));
   return {test_files: paths.filter(isTest), impl_files: paths.filter(p => !isTest(p))};
 }
 
-/** Detect explicit zero-test framework banners (pytest, unittest, node --test, go test, cargo test). */
 export function isZeroTestsOutput(excerpt, _exitCode = null) {
   if (typeof excerpt !== 'string' || !excerpt) return false;
   if (/\bcollected 0 items\b|\bno tests ran in\b/i.test(excerpt)) return true;
@@ -38,7 +34,6 @@ export function isZeroTestsOutput(excerpt, _exitCode = null) {
   return false;
 }
 
-/** Deterministically detect a repository's native test command offline (for prove --auto / prove-command: "auto"). */
 export function detectProveCommand(cwd, env = process.env) {
   const dir = typeof cwd === 'string' && cwd.trim() ? cwd : process.cwd();
   const has = name => { try { return fs.existsSync(path.join(dir, name)); } catch { return false; } };
@@ -86,18 +81,14 @@ export function detectProveCommand(cwd, env = process.env) {
   return null;
 }
 
-// Secrets out: each scrubbed value (8 characters or more), whole PEM private keys, the scanner's secret patterns.
 const SECRET_RES = [/-----BEGIN [A-Z0-9 ]*PRIVATE KEY[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g,
   ...RULES.filter(r => r.rule === 'secret_leak').map(r => new RegExp(r.pattern.replace('(?:^|[^', '(?<!['), `${r.flags}g`))];
 const redact = (text, values) => SECRET_RES.reduce((t, re) => t.replace(re, '[REDACTED]'),
   values.filter(v => v.length > 7).sort((a, b) => b.length - a.length).reduce((t, v) => t.split(v).join('[REDACTED]'), text));
-// Plain ASCII: whitespace controls as spaces, other controls dropped, the rest of non-ASCII as [U+XXXX].
 const plain = s => s.replace(/[\t-\r]/g, ' ').replace(/[\0-\x1f\x7f-\x9f]/g, '')
   .replace(/[^ -~]/gu, c => `[U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}]`).trim();
 const sys32 = (env, exe) => path.join(env.SystemRoot ?? env.SYSTEMROOT ?? 'C:\\Windows', 'System32', exe);
 
-// One run: {exit_code, timed_out, duration_ms, excerpt}, or null on Ctrl-C. The timeout kills the process group (on
-// Windows the tree); on POSIX what is left of the group is killed once the command exits.
 function runStage([file, args, verbatim], cwd, env, ms, secrets) {
   return new Promise(resolve => {
     const t0 = performance.now();
@@ -127,8 +118,27 @@ function runStage([file, args, verbatim], cwd, env, ms, secrets) {
     child.on('error', failed).on('exit', () => WIN || kill()).on('close', (code, sig) => end(code ?? 128 + (os.constants.signals[sig] ?? 0)));
   });
 }
+export function scrubProveEnv(env = process.env) {
+  const clean = {}, secrets = [];
+  for (const [k, v] of Object.entries(env)) {
+    if (/(?:TOKEN|SECRET(?:_KEY)?|ACCESS_KEY|PRIVATE_KEY|API_?KEY|PASSWORD|PASSWD|PASSPHRASE|CREDENTIALS?)$/i.test(k)) secrets.push(String(v));
+    else if (!/^GIT_/i.test(k)) clean[k] = v;
+  }
+  return {clean, secrets};
+}
 
-/** Prove the change committed from the merge base with `base` to `head` (default HEAD): gitbills-proof/1 (docs/usage.md). */
+export function buildProveLaunch(command, shellCommand, dir, searchEnv) {
+  const cmd = sys32(searchEnv, 'cmd.exe');
+  if (shellCommand !== null) return WIN ? [cmd, ['/d', '/s', '/c', `"${shellCommand}"`], true] : ['/bin/sh', ['-c', shellCommand]];
+  const [name, ...args] = command;
+  const file = /[\\/]/.test(name) ? path.resolve(dir, name) : findExecutable(name, searchEnv, [],
+    WIN && !/\.(?:com|exe|bat|cmd)$/i.test(name) ? ['.com', '.exe', '.bat', '.cmd'] : ['']) ?? fail('usage', `${displayText(name, 60)} was not found on PATH.`);
+  return !WIN || !/\.(?:bat|cmd)$/i.test(file) ? [file, args] : [file, ...args].some(a => /["%!\r\n]/.test(a))
+    ? fail('invalid_field', 'A .bat or .cmd program cannot take ", %, ! or a line break.')
+    : [cmd, ['/d', '/s', '/v:off', '/c', `"${[file, ...args].map(a => `"${a.replace(/\\+$/, '$&$&')}"`).join(' ')}"`], true];
+}
+export {redact as redactProveOutput, plain as plainProveText, runStage as runProveStage};
+
 export async function proveCheckout({cwd = process.cwd(), base = null, head: headOption = null, command = null, shellCommand = null,
   testFiles = null, timeout = 120, repo = null, env = process.env, alwaysRunPassAfter = false,
   sandbox = 'none', roBinds = []} = {}) {
@@ -150,12 +160,7 @@ export async function proveCheckout({cwd = process.cwd(), base = null, head: hea
   const root = findRepoRoot(cwd) ?? cwd;
   let slug = repo === null ? null : cleanRepo(repo);
   if (slug === null) { try { slug = cleanRepo(detectGithubRepo(root)); } catch { slug = null; } }
-  // Credentials never reach the tests (their values are redacted from the output), and no GIT_* variable reaches git.
-  const clean = {}, secrets = [];
-  for (const [k, v] of Object.entries(env)) {
-    if (/(?:TOKEN|SECRET(?:_KEY)?|ACCESS_KEY|PRIVATE_KEY|API_?KEY|PASSWORD|PASSWD|PASSPHRASE|CREDENTIALS?)$/i.test(k)) secrets.push(String(v));
-    else if (!/^GIT_/i.test(k)) clean[k] = v;
-  }
+  const {clean, secrets} = scrubProveEnv(env);
   const shown = displayText(plain(redact(shellCommand ?? command.join(' '), secrets)), 500);
   const cleanRoBinds = validateRoBinds(roBinds);
   const resolvedSandbox = resolveSandboxMode(sandbox, clean);
@@ -229,8 +234,6 @@ export async function proveCheckout({cwd = process.cwd(), base = null, head: hea
   const pr = preflightCheckout({cwd, base: baseSha, head: headOption === null ? null : head, repo: slug, env: clean});
   if (!pr.ok) return proof('blocked_preflight', pr);
 
-  // git writes every file (links and submodules too), with literal pathspecs and no hooks. argv runs without a shell; a
-  // Windows .bat or .cmd goes through cmd.exe with each argument quoted (refused where cmd.exe would expand it).
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gitbills-prove-'));
   const dir = path.join(tmp, path.relative(root, path.resolve(cwd)));
   const wt = (args, pre) => runGit(git, args, {cwd: tmp, env: clean, pre, extraEnv: {GIT_LITERAL_PATHSPECS: '1'}}).ok;
@@ -271,15 +274,8 @@ export async function proveCheckout({cwd = process.cwd(), base = null, head: hea
         env: clean,
       });
       launch = [wrapped[0], wrapped.slice(1)];
-    } else if (shellCommand !== null) {
-      launch = WIN ? [cmd, ['/d', '/s', '/c', `"${shellCommand}"`], true] : ['/bin/sh', ['-c', shellCommand]];
     } else {
-      const [name, ...args] = command;
-      const file = /[\\/]/.test(name) ? path.resolve(dir, name) : findExecutable(name, searchEnv, [],
-        WIN && !/\.(?:com|exe|bat|cmd)$/i.test(name) ? ['.com', '.exe', '.bat', '.cmd'] : ['']) ?? fail('usage', `${displayText(name, 60)} was not found on PATH.`);
-      launch = !WIN || !/\.(?:bat|cmd)$/i.test(file) ? [file, args] : [file, ...args].some(a => /["%!\r\n]/.test(a))
-        ? bad('A .bat or .cmd program cannot take ", %, ! or a line break.')
-        : [cmd, ['/d', '/s', '/v:off', '/c', `"${[file, ...args].map(a => `"${a.replace(/\\+$/, '$&$&')}"`).join(' ')}"`], true];
+      launch = buildProveLaunch(command, shellCommand, dir, searchEnv);
     }
     if (!g(['worktree', 'add', '--detach', tmp, mb]).ok) fail('git_failed', 'git worktree add failed.');
     const gone = test_files.filter(p => deleted.get(p)), kept = test_files.filter(p => !deleted.get(p));
@@ -328,7 +324,6 @@ export async function provePullRequest(opts = {}) {
   });
 }
 
-/** A proof as terminal lines. */
 export function formatProofTerminal(r) {
   const list = a => a.slice(0, 8).map(p => displayText(p, 120)).join(', ') + (a.length > 8 ? ` +${a.length - 8}` : '') || 'none';
   return [r.markdown_receipt.split('\n')[0].replace(/\*\*|`/g, ''), `  Test files: ${list(r.test_files)}`, `  Implementation files: ${list(r.impl_files)}`,

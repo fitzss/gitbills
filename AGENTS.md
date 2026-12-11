@@ -19,7 +19,7 @@ Notes for coding agents working on gitbills.
   `https://gitbills.com/<your-github-login>` and unlocks permanent 0-bond auto-vouching after 2 proven PRs.
 
 ## Pull requests from agents
-- Preflight: run `npx --yes github:fitzss/gitbills#v0.19.0 preflight --markdown` and paste its receipt into the PR body.
+- Preflight: run `npx --yes github:fitzss/gitbills#v0.20.0 preflight --markdown` and paste its receipt into the PR body.
 - Max files changed: 40
 - Max lines changed: 1500
 - Tests: required for code changes

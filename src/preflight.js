@@ -1,5 +1,3 @@
-// The preflight report (gitbills-preflight/1): one diff through the 14-rule security X-Ray, the slop heuristics and
-// the repository's AGENTS.md policy, offline, with a verdict, a grade and a two-line receipt for the PR description.
 import {parseDiff, MAX_DIFF_BYTES} from './diff.js';
 import {scanDiff, riskGrade, SEVERITY_POINTS, SEVERITY_RANK, RULE_IDS} from './scan.js';
 import {evaluateSlop, SLOP_REMEDIATIONS, SLOP_POINTS} from './slop.js';
@@ -20,7 +18,6 @@ const OPTION_KEYS = new Set(['diff', 'title', 'body', 'repo', 'prNumber', 'polic
 const ORIGIN_RE = /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}(?::[1-9][0-9]{0,4})?$|^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::[1-9][0-9]{0,4})?$/;
 const slopSeverity = points => (points >= 90 ? 'critical' : points >= 50 ? 'high' : points >= 30 ? 'medium' : 'low');
 
-/** A clean origin for receipt links and API calls (https, or http on loopback, no path); else the default. */
 export function cleanOrigin(value, fallback = DEFAULT_ORIGIN) {
   if (typeof value !== 'string') return fallback;
   const s = value.trim().toLowerCase().replace(/\/+$/, '');
@@ -34,7 +31,6 @@ const text = (name, value, max) => {
   return s;
 };
 
-/** The gitbills-preflight/1 report of one unified diff (types in index.d.ts). Throws GitBillsError on bad input. */
 export function evaluatePreflight(options = {}) {
   const started = performance.now();
   const o = options ?? {};
@@ -95,7 +91,6 @@ export function evaluatePreflight(options = {}) {
   }
   const ranked = found.map((s, i) => [s, i]).sort((a, b) => SEVERITY_RANK[a[0].severity] - SEVERITY_RANK[b[0].severity]
     || SOURCE_RANK[a[0].source] - SOURCE_RANK[b[0].source] || a[1] - b[1]).map(e => e[0]);
-  // A high diff signal is code nobody can read (binary, or padded past the scan cap): it blocks like a security finding.
   const securityBlocked = found.some(s => (s.source === 'security' || s.source === 'diff') && (s.severity === 'critical' || s.severity === 'high'));
   const policyBlocked = policyInfo.violations.length > 0;
   const verdict = securityBlocked ? 'blocked_security' : slop.slop_detected ? 'blocked_slop' : policyBlocked ? 'blocked_policy'
@@ -145,7 +140,6 @@ function policyPhrase(r) {
   return n ? `AGENTS.md policy: ${n} violation(s)` : 'AGENTS.md policy met';
 }
 
-/** The two Markdown lines for a pull request description; every value from the diff sits in a code span. */
 export function receiptMarkdown(r) {
   const first = r.verdict === 'empty_diff'
     ? '**GitBills preflight:** `empty_diff`: no changes to check.'
@@ -166,7 +160,6 @@ const ADVICE = {
 const SHOWN = 20;
 const num = v => (Number.isSafeInteger(v) ? String(v) : '?');
 
-/** A report as terminal lines; untrusted text is shown with hidden characters marked as [U+XXXX]. */
 export function formatPreflightTerminal(r) {
   const t = (v, max = 200) => displayText(v ?? '', max);
   const ms = typeof r.elapsed_ms === 'number' ? r.elapsed_ms.toFixed(2) : '?';
@@ -186,7 +179,6 @@ export function formatPreflightTerminal(r) {
   return lines.join('\n');
 }
 
-/** The Markdown rule for CLAUDE.md or AGENTS.md that makes an agent run the preflight before every pull request. */
 export function renderAgentRule({repo = null} = {}) {
   const slug = repo === null ? null : cleanRepo(repo);
   const page = slug === null ? '' : ` This repository on GitBills: ${DEFAULT_ORIGIN}/${slug}`;

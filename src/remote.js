@@ -1,4 +1,3 @@
-// Online commands: bounded requests (no redirects, timeouts, byte caps) and views of checked fields only.
 import {cleanLogin, cleanRepo, cleanSha, parsePrRef, vouchCommand} from './vouch.js';
 import {DEFAULT_ORIGIN, cleanOrigin} from './preflight.js';
 import {VERSION} from './version.js';
@@ -12,7 +11,6 @@ const SHA_RE = /^[0-9a-f]{40}$/;
 const LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}(?:\[bot\])?$/;
 const API_RE = /^https:\/\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:\/[A-Za-z0-9._~\/-]*)?$|^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?(?:\/[A-Za-z0-9._~\/-]*)?$/;
 
-/** The GitHub API base: https (any host, for GitHub Enterprise) or http on loopback, no trailing slash. */
 export function cleanApiBase(value, fallback = DEFAULT_GITHUB_API) {
   const s = typeof value === 'string' ? value.trim().replace(/\/+$/, '') : '';
   return s && API_RE.test(s) ? s : fallback;
@@ -43,7 +41,6 @@ async function readCapped(res, maxBytes) {
   return out;
 }
 
-/** One bounded request: {status, json, text}; throws timeout, network_error (redirects too) or response_too_large. */
 export async function requestJson(url, {method = 'GET', body = null, headers = {}, timeoutMs = TIMEOUT_MS,
   maxBytes = MAX_JSON_BYTES, fetchImpl = globalThis.fetch} = {}) {
   const host = new URL(url).host;
@@ -75,7 +72,6 @@ export async function requestJson(url, {method = 'GET', body = null, headers = {
 }
 
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
-// An answer of the expected kind: its protocol (when it names one) matches, and it holds at least one expected field.
 function expectShape(j, protocolRe, fields, what) {
   if ((typeof j.protocol === 'string' && !protocolRe.test(j.protocol)) || !fields.some(k => Object.hasOwn(j, k))) {
     fail('not_available', `gitbills.com has no ${what} yet.`);
@@ -89,7 +85,6 @@ function httpFail(status, host, what) {
   fail('http_error', `${host} answered HTTP ${status} for ${what}.`);
 }
 
-// policy OWNER/REPO: the rules' text from GitHub (never a third party's copy), with gitbills.com's reading when it has one.
 export const AGENTS_POLICY_PROTOCOL = 'gitbills-agents-policy/1';
 const SERVER_RULES = [
   ['agents', v => ['welcome', 'allowed_with_preflight', 'vouch_required', 'maintainers_only'].includes(v)],
@@ -101,7 +96,6 @@ const SERVER_RULES = [
   ['commercial_vendor_prs', v => ['allow', 'require_vouch', 'require_bond'].includes(v)],
   ['scout_vouches', v => ['allow', 'disabled'].includes(v)],
 ];
-/** gitbills.com's gitbills-agents-policy/1 answer, checked field by field; null for anything else. */
 export function normalizeServerPolicy(json, url) {
   const p = isObj(json) && json.protocol === AGENTS_POLICY_PROTOCOL && isObj(json.policy) ? json.policy : null;
   if (!p || !isObj(p.rules)) return null;
@@ -120,7 +114,6 @@ export function normalizeServerPolicy(json, url) {
     })),
   };
 }
-/** The server's reading as terminal lines (rules in its own key: value form). */
 export function formatServerPolicy(s) {
   if (!s) return '  gitbills.com reading (gitbills-agents-policy/1): not available';
   const v = x => (x === null ? 'null' : String(x));
@@ -159,7 +152,6 @@ async function fetchGithubAgentsMd(slug, {githubApi, token, fetchImpl}) {
   return {repo: slug, source: `https://github.com/${slug}/blob/HEAD/AGENTS.md`, text: decodeUtf8(bytes)};
 }
 
-// triage OWNER/REPO
 export const TRIAGE_BUCKETS = Object.freeze([
   ['ready_for_review', 'Ready for review'],
   ['needs_vouch', 'Needs vouch'],
@@ -179,11 +171,9 @@ const loginOf = v => {
 };
 const codeList = v => (Array.isArray(v) ? v.filter(x => typeof x === 'string' && /^[a-z0-9_]{1,64}$/.test(x)).slice(0, 8) : []);
 const shaOf = v => (typeof v === 'string' && SHA_RE.test(v.toLowerCase()) ? v.toLowerCase() : null);
-// Where a maintainer reads the exact commit a vouch command names (the head can move after the triage was made).
 export const commitUrl = (repo, n, sha) => `https://github.com/${repo}/pull/${n}/commits/${sha}`;
 const VOUCH_HINT = 'Read the commit first; gitbills vouch OWNER/REPO#N SHA --post posts only while that commit is still the head.';
 
-/** A triage answer (gitbills.com's buckets and rows) as gitbills-triage/1: four buckets of checked rows. */
 export function normalizeTriage(json, repo, sourceUrl) {
   const j = isObj(json) ? json : {};
   const buckets = Object.fromEntries(TRIAGE_BUCKETS.map(([id]) => [id, []]));
@@ -232,12 +222,10 @@ export async function fetchTriage(repo, {origin = DEFAULT_ORIGIN, limit = 12, fe
   if (r.status === 404 || r.status === 405) r = await requestJson(`${origin}/${slug}?format=json&limit=${limit}`, {fetchImpl, timeoutMs: 60_000});
   if (r.status !== 200 || !isObj(r.json)) httpFail(r.status === 200 ? 502 : r.status, new URL(origin).host, `the ${slug} triage`);
   expectShape(r.json, /triage/, ['prs', 'buckets'], `triage of ${slug}`);
-  // A scan has buckets of numbers and rows; the repository page's descriptor (buckets as a list of labels) is no scan.
   if (!isObj(r.json.buckets) || !Array.isArray(r.json.prs)) fail('not_available', `gitbills.com has no triage of ${slug} yet.`);
   return normalizeTriage(r.json, slug, `${origin}/${slug}`);
 }
 
-/** Head commits for the rows in Needs vouch that came without one (GitHub's pull request API, at most `max`). */
 export async function fillHeadShas(triage, {githubApi = DEFAULT_GITHUB_API, token = null, fetchImpl, max = 10} = {}) {
   const missing = triage.buckets.needs_vouch.filter(r => !r.head_sha).slice(0, max);
   await Promise.all(missing.map(async row => {
@@ -302,11 +290,9 @@ export function formatTriageMarkdown(t) {
   return out.join('\n');
 }
 
-// receipt OWNER/REPO#N
 const VERDICT_RE = /^[a-z_]{1,48}$/;
 const sameOrigin = (url, origin) => typeof url === 'string' && url.startsWith(`${origin}/`) && /^[A-Za-z0-9:\/._~%?=&-]{1,400}$/.test(url);
 
-/** A receipt answer as gitbills-receipt/1: checked fields only, URLs rebuilt from the repository and number. */
 export function normalizeReceipt(json, repo, number, origin) {
   const j = isObj(json) ? json : {};
   const sec = isObj(j.security) ? j.security : {};
@@ -377,11 +363,8 @@ export function formatReceiptMarkdown(r) {
   return `**GitBills PR Receipt (\`${r.verdict}\`):** ${parts.join(' | ')}`;
 }
 
-// standing LOGIN: GitHub's counts, and gitbills.com's gitbills-standing/1 passport (counts of commit-pinned records).
 export const STANDING_PROTOCOL = 'gitbills-standing/1';
-// gitbills.com's breaker: 3 or more judged avals and over 22% rejected as slop (rejected * 10,000 > judged * 2,200).
 export const BREAKER = Object.freeze({threshold_pct: 22, min_judged: 3});
-/** The breaker from the counts: {status: tripped | clear | warming_up | unknown, adverse_pct}. */
 export function breakerHealth(judged, rejected) {
   if (!Number.isSafeInteger(judged) || !Number.isSafeInteger(rejected) || judged < 0 || rejected < 0 || rejected > judged) {
     return {status: 'unknown', adverse_pct: null};
@@ -397,7 +380,6 @@ function recordRef(x) {
   try { return n && typeof x.repo === 'string' ? `${cleanRepo(x.repo)}#${n}` : null; } catch { return null; }
 }
 
-/** A passport as the CLI's gitbills-standing/1 view: checked counts, and the breaker as gitbills.com and the counts see it. */
 export function normalizeStanding(json, login, origin) {
   const j = isObj(json) ? json : {};
   const st = isObj(j.stats) ? j.stats : {};
@@ -424,9 +406,7 @@ export function normalizeStanding(json, login, origin) {
   };
 }
 
-// The CLI's view: pull requests on GitHub outside the login's own repositories, beside the passport.
 export const STANDING_VIEW = 'gitbills-standing/2';
-/** Merge rate (half up, 4 places; null with none resolved), burst warning and tier from the counts. */
 export function standingTier(merged, closedUnmerged, recent7d) {
   const resolved = merged + closedUnmerged;
   const bp = resolved ? Math.floor((merged * 20_000 + resolved) / (resolved * 2)) : null;
@@ -437,7 +417,6 @@ export function standingTier(merged, closedUnmerged, recent7d) {
   external_merge_rate: bp === null ? null : bp / 10_000, burst_warning: burst};
 }
 
-/** GitHub's search (`now`, in ms, ends the 7-day window) and the passport (null when there is none). */
 export async function fetchStanding(login, {origin = DEFAULT_ORIGIN, githubApi = DEFAULT_GITHUB_API, token = null, fetchImpl,
   now = Date.now()} = {}) {
   const who = cleanLogin(login), ext = `author:${who} -user:${who}`;
@@ -449,7 +428,6 @@ export async function fetchStanding(login, {origin = DEFAULT_ORIGIN, githubApi =
     if (!isObj(r.json) || count(r.json.total_count) === null) fail('invalid_response', 'GitHub search answered without a total_count.');
     return r.json;
   };
-  // Only a passport counts: the same path once answered with the repository page's descriptor, which is no standing.
   const passport = requestJson(`${origin}/contributors/${who}?format=json`, {fetchImpl, timeoutMs: 30_000}).then(r => (r.status === 200
     && isObj(r.json) && r.json.protocol === STANDING_PROTOCOL && isObj(r.json.stats) ? normalizeStanding(r.json, who, origin) : null), () => null);
   const [m, c, w] = (await Promise.allSettled([search(`is:merged ${ext}`, 50), search(`is:closed is:unmerged ${ext}`),
@@ -492,18 +470,15 @@ export function formatStandingTerminal(s) {
   return lines.join('\n');
 }
 
-/** Two Markdown lines for a pull request description. */
 export function formatStandingMarkdown(s) {
   const top = s.top_repos.map(r => `\`${r.repo}\` (${r.merged})`).join(', ');
   return `**GitBills standing:** \`${s.login}\` is \`${s.tier}\`${s.burst_warning ? ' (**burst warning**)' : ''}: ${counts(s)}.\n`
     + `${top ? `Merged into ${top}. ` : ''}From public GitHub data: [Contributor Passport](${s.profile_url})`;
 }
 
-// passport LOGIN: gitbills.com Verified Contributor Credibility Passport (GET ${origin}/${login}?format=json).
 export const PASSPORT_PROTOCOL = 'gitbills-passport/1';
 const safeBadgeUrl = (v, fallback) => (typeof v === 'string' && /^https?:\/\/[^\s<>()"']{1,512}$/.test(v) ? v : fallback);
 
-/** Normalize gitbills.com's contributor passport JSON into a stable gitbills-passport/1 object. */
 export function normalizePassport(json, login, origin = DEFAULT_ORIGIN) {
   const j = isObj(json) ? json : {};
   const st = isObj(j.stats) ? j.stats : {};
@@ -529,7 +504,6 @@ export function normalizePassport(json, login, origin = DEFAULT_ORIGIN) {
   };
 }
 
-/** Fetch a contributor's verified credibility passport from GET ${origin}/${login}?format=json. */
 export async function fetchPassport(login, {origin = DEFAULT_ORIGIN, fetchImpl} = {}) {
   const who = cleanLogin(login);
   const base = cleanOrigin(origin);
@@ -541,7 +515,6 @@ export async function fetchPassport(login, {origin = DEFAULT_ORIGIN, fetchImpl} 
   return normalizePassport(r.json, who, base);
 }
 
-/** Terminal summary for a contributor credibility passport. */
 export function formatPassportTerminal(p) {
   return [
     `GitBills passport: @${p.login}`,
@@ -553,15 +526,12 @@ export function formatPassportTerminal(p) {
   ].join('\n');
 }
 
-/** Ready-to-paste README shield Markdown plus bound/proof summary. */
 export function formatPassportMarkdown(p) {
   return `${p.passport_badge_markdown}\n`
     + `GitBills Credibility Passport for \`${p.login}\`: GitHub bound (${p.github_bound ? 'yes' : 'no'}), `
     + `${p.verified_proofs_count} verified proof(s), ${p.merged_prs} verified merge receipt(s).`;
 }
 
-
-// self-vouch: zero-capital Suffolk PR vouching (POST ${origin}/pilot/v1/gitbills/self-vouch).
 export const SELF_VOUCH_PROTOCOL = 'gitbills-self-vouch/1';
 
 export function cleanClearingTx(v) {
@@ -638,7 +608,6 @@ export function formatSelfVouchTerminal(v) {
 
 export const WORK_PROTOCOL = 'gitbills-work/1';
 
-/** Normalize gitbills.com's /work.json response into a stable gitbills-work/1 object. */
 export function normalizeWork(json, {repo = null, limit = 25, origin = DEFAULT_ORIGIN, url = null} = {}) {
   const rawList = Array.isArray(json) ? json
     : isObj(json) ? (Array.isArray(json.items) ? json.items : Array.isArray(json.bounties) ? json.bounties
@@ -675,7 +644,6 @@ export function normalizeWork(json, {repo = null, limit = 25, origin = DEFAULT_O
   };
 }
 
-/** Fetch open verified work / bounty bills from GET ${origin}/work.json. */
 export async function fetchWork({repo = null, limit = 25, origin = DEFAULT_ORIGIN, fetchImpl} = {}) {
   const slug = repo === null || repo === undefined ? null : cleanRepo(repo);
   if (!(Number.isSafeInteger(limit) && limit >= 1 && limit <= 100)) {
@@ -690,7 +658,6 @@ export async function fetchWork({repo = null, limit = 25, origin = DEFAULT_ORIGI
   return normalizeWork(r.json, {repo: slug, limit, origin: base, url});
 }
 
-/** Terminal listing for open GitBills work bills. */
 export function formatWorkTerminal(w) {
   const header = `GitBills work (${w.count} open bill${w.count === 1 ? '' : 's'}${w.repo ? ` for ${w.repo}` : ''})`;
   if (!w.items.length) return `${header}\n  No open bills found.`;
@@ -701,7 +668,6 @@ export function formatWorkTerminal(w) {
   return lines.join('\n');
 }
 
-/** Shareable Markdown table for open GitBills work bills. */
 export function formatWorkMarkdown(w) {
   if (!w.items.length) return 'No open GitBills work bills found.';
   const esc = s => String(s ?? '').replace(/\|/g, '\\|');
@@ -717,8 +683,6 @@ export function formatWorkMarkdown(w) {
   return lines.join('\n');
 }
 
-
-// post-bounty: permissionless cross-repo Work Bill syndication (POST ${origin}/pilot/v1/gitbills/work/register).
 export const POST_BOUNTY_PROTOCOL = 'gitbills-work-bill/1';
 export const POST_BOUNTY_ECOSYSTEMS = Object.freeze(['python', 'js', 'ts', 'go', 'rust', 'js+python', 'lua', 'other']);
 const ISSUE_URL_RE = /^https:\/\/github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100})\/issues\/([1-9][0-9]{0,9})$/;
@@ -848,8 +812,6 @@ export function formatPostedBountyTerminal(b) {
   return lines.join('\n');
 }
 
-
-// submit-work: claim a native or cross-repo /work bill with execution proof (POST ${origin}/pilot/v1/gitbills/work/submit).
 export const SUBMIT_WORK_PROTOCOL = 'gitbills-work-claim/1';
 const PR_URL_RE = /^https:\/\/github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100})\/pull\/([1-9][0-9]{0,9})$/;
 const WORK_BILL_ID_RE = /^gbw_[0-9a-f]{8,64}$/;
@@ -1042,7 +1004,6 @@ export function formatSubmittedWorkMarkdown(w) {
     : (w.upstream_pr_markdown || '');
 }
 
-// prove-patch: pre-PR remote counterfactual sandbox patch proving (POST ${origin}/pilot/v1/gitbills/patch-proofs).
 export const PATCH_PROOF_PROTOCOL = 'gitbills-patch-proof/1';
 export const MAX_PATCH_DIFF_BYTES = 65_536;
 const PATCH_BILL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$/;
@@ -1206,6 +1167,5 @@ export function formatPatchProofMarkdown(r) {
   return typeof r.markdown_receipt === 'string' ? r.markdown_receipt : '';
 }
 
-/** The online options from GITBILLS_ORIGIN, GITBILLS_GITHUB_API and GITHUB_TOKEN or GH_TOKEN. */
 export const remoteOptions = (env, fetchImpl) => ({origin: cleanOrigin(env.GITBILLS_ORIGIN), githubApi: cleanApiBase(env.GITBILLS_GITHUB_API),
   token: env.GITHUB_TOKEN || env.GH_TOKEN || null, fetchImpl});

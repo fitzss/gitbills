@@ -59,6 +59,8 @@ from .local import (READ_ERRORS, collect_git_diff, detect_github_repo, find_exec
 from .policy import POLICY_BLOCK, POLICY_PROTOCOL, append_policy_block, format_policy_terminal, parse_policy
 from .mcp import MCP_TOOLSETS, serve_mcp
 from .init_repo import format_init_markdown, format_init_terminal, init_repository
+from .guard import (format_guard_markdown, format_guard_terminal, guard_status, install_guard,
+                    run_guard_check, uninstall_guard)
 from .prove import detect_prove_command, format_proof_terminal, prove_checkout
 from .hook import format_hook_terminal, hook_status, install_hook, uninstall_hook
 from .preflight import MAX_BODY_CHARS, clean_origin, evaluate_preflight, format_preflight_terminal, render_agent_rule
@@ -107,6 +109,7 @@ Usage:
   gitbills clear [status | tick | scorecard | solve <FILE|-> | verify <FILE|-> | settle-residual | verify-residual <FILE|-> | residuals] [--json]
   gitbills credit [HANDLE] [--json]
   gitbills hook [install | uninstall | status] [--hook pre-push|pre-commit] [--force] [--json]
+  gitbills guard [install | check | status | uninstall] [--cwd DIR] [--dry-run] [--strict] [--git-hook [pre-commit|pre-push]] [--agents-md] [--claude-only | --cursor-only] [--json | --markdown]
   gitbills mcp [--toolset core|full]
 
 preflight and prove run offline and send nothing. policy OWNER/REPO, triage, receipt and standing read gitbills.com
@@ -281,10 +284,31 @@ Autonomous Proof-of-Useful-Work worker (gitbills-worker-feed/1): read open Scout
 and clearable Suffolk cycles, or run bounded local execution proofs and challenges strictly from caller-supplied test commands.
 Exit 0: fetched or completed; 1: missing identity or remote failure; 2: bad usage.""",
     'mcp': 'Usage: gitbills mcp [--toolset core|full]   (an MCP server on standard input and output; default: core [5 tools], or full [27 tools])',
+    'guard': """Usage: gitbills guard [install | check | status | uninstall] [options]
+Zero-dependency offline anti-reward-hacking & counterfactual FAIL -> PASS guard (gitbills-guard/1) for Claude Code, Cursor, Codex and Git.
+  --cwd DIR          target repository / project root (default: current directory)
+  --dry-run          compute planned changes without writing disk
+  --uninstall        remove only gitbills-managed guard hooks, rules, skills and blocks
+  --status           inspect installed guard hooks, skills and rules
+  --check            run static test-integrity audit + scoped worktree FAIL -> PASS check
+  --git-hook [TYPE]  also install local git hook (pre-commit or pre-push, default pre-commit)
+  --agents-md        idempotently append <!-- gitbills-guard:start --> block to AGENTS.md
+  --claude-only | --cursor-only   filter installation targets
+  --strict           hard-block PASS -> PASS even without fix: intent
+  --claude-hook | --claude-stop   read Claude Code PreToolUse / Stop JSON from stdin
+  --intent, --title  explicit commit/PR intent hint for check
+  --diff FILE|-      run <1ms offline auditTestIntegrity on a unified diff
+  --base REF         base git ref for check
+  --test CMD         explicit test command override for check
+  --no-exec          run <1ms deterministic auditTestIntegrity only
+  --timeout SEC      wall-time cap per test phase in seconds (default 25, 1..300)
+  --force            replace an unmanaged git hook when --git-hook is used
+  --json | --markdown
+Exit 0: installed, clean or proven; 1: unmanaged git hook; 2: reward-hacking / counterfactual block or bad usage.""",
 }
 
 _USAGE_CODES = {'usage', 'invalid_repo', 'invalid_pr', 'invalid_login', 'invalid_sha', 'invalid_field', 'invalid_diff',
-                'diff_too_large', 'invalid_options', 'git_failed', 'policy_unreadable'}
+                'diff_too_large', 'invalid_options', 'git_failed', 'policy_unreadable', 'unsafe_path'}
 
 
 def _usage(message):
@@ -2650,6 +2674,112 @@ def _cmd_review(args, ctx):
     _usage('unknown review action %s (expected request, submit, list or verify)' % display_text(head, 60))
 
 
+_GUARD_ACTIONS = ('install', 'check', 'status', 'uninstall')
+
+
+def _normalize_guard_args(args):
+    out = []
+    i = 0
+    while i < len(args):
+        if args[i] == '--':
+            out.extend(args[i:])
+            break
+        if args[i] == '--git-hook':
+            nxt = args[i + 1] if i + 1 < len(args) else None
+            if nxt is not None and not nxt.startswith('-') and nxt not in _GUARD_ACTIONS:
+                out.append('--git-hook=' + nxt)
+                i += 2
+            else:
+                out.append('--git-hook=pre-commit')
+                i += 1
+            continue
+        out.append(args[i])
+        i += 1
+    return out
+
+
+def _cmd_guard(args, ctx):
+    opts, pos = _parse_args(
+        _normalize_guard_args(args),
+        ['--cwd', '--git-hook', '--intent', '--title', '--diff', '--base', '--test', '--timeout'],
+        ['--dry-run', '--uninstall', '--status', '--check', '--agents-md', '--claude-only', '--cursor-only',
+         '--strict', '--claude-hook', '--claude-stop', '--no-exec', '--force', '--json', '--markdown'],
+    )
+    if opts.get('--help'):
+        ctx['out'](HELP['guard'])
+        return 0
+    if len(pos) > 1:
+        _usage('unexpected argument %s' % display_text(pos[1], 60))
+    for grp in (['--json', '--markdown'], ['--claude-only', '--cursor-only'], ['--claude-hook', '--claude-stop'],
+                ['--diff', '--base'], ['--uninstall', '--status', '--check']):
+        _exclusive(opts, grp)
+    if len(pos) == 1:
+        if pos[0] not in _GUARD_ACTIONS:
+            _usage('unknown guard action %s (expected install, check, status or uninstall)' % display_text(pos[0], 60))
+        if ((pos[0] != 'uninstall' and opts.get('--uninstall'))
+                or (pos[0] != 'status' and opts.get('--status'))
+                or (pos[0] != 'check' and (opts.get('--check') or opts.get('--claude-hook') or opts.get('--claude-stop')))):
+            _usage('conflicting guard action flags')
+        action = pos[0]
+    elif opts.get('--uninstall'):
+        action = 'uninstall'
+    elif opts.get('--status'):
+        action = 'status'
+    elif opts.get('--check') or opts.get('--claude-hook') or opts.get('--claude-stop'):
+        action = 'check'
+    else:
+        action = 'install'
+
+    work_dir = os.path.abspath(os.path.join(ctx['cwd'], opts.get('--cwd', '.')))
+    if action != 'check':
+        common = {'cwd': work_dir, 'git_hook': opts.get('--git-hook'), 'claude_only': bool(opts.get('--claude-only')),
+                  'cursor_only': bool(opts.get('--cursor-only')), 'env': ctx['env']}
+        if action == 'install':
+            r = install_guard(**common, dry_run=bool(opts.get('--dry-run')), strict=bool(opts.get('--strict')),
+                              agents_md=bool(opts.get('--agents-md')), force=bool(opts.get('--force')))
+        elif action == 'uninstall':
+            r = uninstall_guard(**common, dry_run=bool(opts.get('--dry-run')))
+        else:
+            r = guard_status(**common)
+        if opts.get('--json'):
+            ctx['out'](ascii_json(r))
+        elif opts.get('--markdown'):
+            ctx['out'](format_guard_markdown(r))
+        elif not r['ok']:
+            ctx['err'](format_guard_terminal(r))
+        else:
+            ctx['out'](format_guard_terminal(r))
+        return r['exit_code']
+
+    if '--timeout' in opts and (not re.match(r'^[0-9]{1,3}\Z', opts['--timeout'], re.ASCII) or not (1 <= int(opts['--timeout']) <= 300)):
+        _usage('--timeout must be 1 to 300 seconds')
+    if opts.get('--diff') == '-' and (opts.get('--claude-hook') or opts.get('--claude-stop')):
+        _usage('--diff - cannot be combined with --claude-hook or --claude-stop')
+    diff_text = _read_input(opts['--diff'], ctx, MAX_DIFF_BYTES, '--diff') if '--diff' in opts else None
+    stdin_text = None
+    if opts.get('--claude-hook') or opts.get('--claude-stop'):
+        sr = ctx['read_stdin'](65_536)
+        stdin_text = '' if sr.get('over') else decode_utf8(sr['bytes'])
+    r = run_guard_check(
+        cwd=work_dir, strict=bool(opts.get('--strict')), claude_hook=bool(opts.get('--claude-hook')),
+        claude_stop=bool(opts.get('--claude-stop')), git_hook=('--git-hook' in opts), stdin_text=stdin_text,
+        intent=opts.get('--intent'), title=opts.get('--title'), diff=diff_text, base=opts.get('--base'),
+        test_command=opts.get('--test'), no_exec=bool(opts.get('--no-exec')),
+        timeout=int(opts.get('--timeout', '25')), env=ctx['env'],
+    )
+    if r.get('stderr'):
+        ctx['err'](r['stderr'])
+    if opts.get('--json'):
+        ctx['out'](ascii_json(r))
+    elif opts.get('--markdown'):
+        ctx['out'](format_guard_markdown(r))
+    elif not r.get('stderr') and not (
+            (opts.get('--claude-hook') or opts.get('--claude-stop'))
+            and r['verdict'] in ('ignored_command', 'skipped_env', 'clean_empty', 'static_clean')):
+        ctx['out'](format_guard_terminal(r))
+    return r['exit_code']
+
+
 def _cmd_mcp(args, ctx):
     opts, pos = _parse_args(args, ['--toolset'])
     if opts.get('--help'):
@@ -2668,7 +2798,7 @@ _COMMANDS = {'init': _cmd_init, 'preflight': _cmd_preflight, 'policy': _cmd_poli
              'vouch': _cmd_vouch, 'standing': _cmd_standing, 'passport': _cmd_passport, 'self-vouch': _cmd_self_vouch, 'post-bounty': _cmd_post_bounty, 'submit-work': _cmd_submit_work, 'work': _cmd_work, 'prove': _cmd_prove, 'prove-patch': _cmd_prove_patch, 'attest': _cmd_attest,
              'observatory': _cmd_observatory, 'observe': _cmd_observe, 'verify-request': _cmd_verify_request,
              'review': _cmd_review, 'house': _cmd_house, 'node': _cmd_node,
-             'hook': _cmd_hook, 'id': _cmd_id, 'endorse': _cmd_endorse, 'bill': _cmd_bill, 'clear': _cmd_clear,
+             'hook': _cmd_hook, 'guard': _cmd_guard, 'id': _cmd_id, 'endorse': _cmd_endorse, 'bill': _cmd_bill, 'clear': _cmd_clear,
              'challenge': _cmd_challenge, 'scout': _cmd_scout, 'worker': _cmd_worker, 'credit': _cmd_credit, 'mcp': _cmd_mcp}
 
 

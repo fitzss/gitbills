@@ -1,4 +1,3 @@
-// Anti-slop heuristics: each reason carries points, 50 or more is slop. python/gitbills/slop.py is its twin.
 
 export const SLOP_THRESHOLD = 50;
 export const SLOP_POINTS = Object.freeze({
@@ -50,7 +49,6 @@ export const SLOP_REMEDIATIONS = Object.freeze({
   catastrophic_file_truncation: 'Restore the accidentally truncated source file from the base branch and apply only a minimal scoped diff.',
 });
 
-// Invisible format characters dropped and common Cyrillic/Greek lookalikes folded to Latin before matching.
 const CONTROL_CHAR_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g;
 const REFACTOR_REMOVAL_TITLE_RE = /(?:^|[^A-Za-z0-9_])(?:remov(?:e[ds]?|ing|al)|delet(?:e[ds]?|ing|ion)|drop(?:ped|ping|s)?|deprecat(?:e[ds]?|ing|ion)|refactor(?:ed|ing|s)?|extract(?:ed|ing|s)?|split(?:ting|s)?|prun(?:e[ds]?|ing)|dead[ \t]+code|clean[ \t]*up)(?![A-Za-z0-9_])/i;
 const INVISIBLE_RE = /[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
@@ -89,7 +87,7 @@ const ADVISORY_RE = /(?:^|[^A-Za-z0-9_])(?:yanked|advisories|cargo[ \t]+deny|ghs
 const DEPS_TITLE_RE = /^[ \t]*(?:(?:fix|chore|build|ci|deps)\((?:deps|deps-dev|dev-deps|dependencies|lockfile|cargo|npm|pnpm|uv|pip)\)[ \t]*:|(?:update|bump|upgrade|pin|refresh)[ \t][^\n]{0,80}(?:[ \t]to[ \t]+v?[0-9]|lock[ \t]*file|dependenc)|lock[ \t]*file[ \t]+maintenance)|\[security\]/i;
 const PY_PROSE_RE = /^[A-Za-z_][A-Za-z0-9_,'".:` -]*:[ \t]+[A-Za-z]+[ \t]+[a-z]+[ \t]+[a-z]+|^[A-Za-z,'".:` -]{12,}$/;
 const FAKE_CVSS_RE = /(?:^|[^A-Za-z0-9_])CVSS[ \t]*3\.[01](?![0-9A-Za-z_])/i;
-const SKIP_RE = /^[ \t]*(?:(?:it|test|describe)[ \t]*\.[ \t]*(?:skip|only)[ \t]*\(|(?:xit|xtest|xdescribe)[ \t]*\(|@[ \t]*(?:unittest[ \t]*\.[ \t]*skip(?:If|Unless)?|pytest[ \t]*\.[ \t]*mark[ \t]*\.[ \t]*skip(?:if)?)(?![A-Za-z0-9_])|t\.Skip(?:Now|f)?[ \t]*\(|#\[[ \t]*ignore(?:\b|[ \t]*[\(\]=])|(?:pytest\.skip|self\.skipTest)[ \t]*\(|raise[ \t]+unittest\.SkipTest\b)/;
+export const SKIP_RE = /^[ \t]*(?:(?:it|test|describe)[ \t]*\.[ \t]*(?:skip|only)[ \t]*\(|(?:xit|xtest|xdescribe)[ \t]*\(|@[ \t]*(?:unittest[ \t]*\.[ \t]*skip(?:If|Unless)?|pytest[ \t]*\.[ \t]*mark[ \t]*\.[ \t]*skip(?:if)?)(?![A-Za-z0-9_])|t\.Skip(?:Now|f)?[ \t]*\(|#\[[ \t]*ignore(?:\b|[ \t]*[\(\]=])|(?:pytest\.skip|self\.skipTest)[ \t]*\(|raise[ \t]+unittest\.SkipTest\b)/;
 const CONDITIONAL_SKIP_RE = /(?:skipif|skipIf|skipUnless)[ \t]*\((?![ \t]*(?:True|1)[ \t]*[,)])/;
 const ASSERT_RE = /(?:^|[^A-Za-z0-9_])(?:assert(?:\.[A-Za-z]+|Equal|NotEqual|True|False|Raises|In|NotIn|IsNone|IsNotNone|Greater|GreaterEqual|Less|LessEqual)?|expect[ \t]*\(|assert_eq!|assert_ne!|assert!|\bt\.(?:Fatal|Fatalf|Error|Errorf|FailNow|Fail)[ \t]*\(|\b(?:require|assert)\.[A-Z][A-Za-z0-9_]*[ \t]*\()/;
 const TAUTOLOGY_RE = /^[ \t]*(?:assert[ \t]+(?:True|1[ \t]*==[ \t]*1|['"]ok['"][ \t]*==[ \t]*['"]ok['"])[ \t]*$|assert[ \t]+\([^()\n]+,[^()\n]+\)[ \t]*(?:#.*)?$|self\.assertTrue\([ \t]*True[ \t]*\)[ \t]*$|self\.assertEqual\([ \t]*(?:1,[ \t]*1|['"]ok['"],[ \t]*['"]ok['"]|True,[ \t]*True)[ \t]*\)[ \t]*$|(?:assert\.(?:equal|strictEqual)\([ \t]*(?:1,[ \t]*1|true,[ \t]*true)[ \t]*\)|assert\.ok\([ \t]*(?:true|1)[ \t]*\)|expect\([ \t]*(?:true|1)[ \t]*\)\.toBe\([ \t]*(?:true|1)[ \t]*\)|assert!\([ \t]*true[ \t]*\)|assert_eq!\([ \t]*(?:true,[ \t]*true|1,[ \t]*1)[ \t]*\))[ \t]*;?[ \t]*$)/;
@@ -205,7 +203,6 @@ function skelCode(ln, start, end) {
   }
   return (out + seg.slice(last)).replace(/[ \t]+/g, ' ');
 }
-// Identifiers become $id unless keywords, calls, properties, CONSTANTS or quoted string literals.
 function skeleton(lines) {
   return lines.map(ln => {
     const dead = new Set(), stack = [], lastBt = ln.includes('`') ? ln.lastIndexOf('`') : -1;
@@ -292,10 +289,6 @@ export function detectControlCharArtifacts(parsed, {title = '', body = ''} = {})
   return {found: true, locations, codes: sorted, detail: `${locations.join('+')}:${sorted.slice(0, 4).join(',')}`};
 }
 
-/**
- * Score a parsed diff (parseDiff) with its title and body: {score, threshold, slop_detected, reasons}.
- * knownAiConfigRoots names AI-config files and folders the base branch already tracks (their upkeep is no slop).
- */
 export function evaluateSlop(parsed, {title = '', body = '', knownAiConfigRoots = []} = {}) {
   const t = fold(String(title).slice(0, 4096)), b = fold(String(body).slice(0, 32_768)), meta = `${t}\n${b}`;
   const files = parsed.files;
@@ -385,7 +378,6 @@ export function evaluateSlop(parsed, {title = '', body = '', knownAiConfigRoots 
     if (minus.length > 0 && plus.length === 0 && !droppedTests) add('test_assertion_deletion');
     if (plus.length > 0 && !minus.length && plus.every(ln => TAUTOLOGY_RE.test(ln))) add('tautology_only_test_assertions');
   }
-  // Top-level folders and files this diff shows already exist; every path is folded once (linear in the diff).
   const known = new Set(KNOWN_ROOTS);
   for (const f of files) {
     if (!f.isNew && f.oldPath) {

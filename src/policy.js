@@ -1,5 +1,3 @@
-// Executable AGENTS.md policy: the `key: value` lines of its policy section (docs/agents-md.md).
-// python/gitbills/policy.py reads the same rules the same way.
 import {isCodeFile, isTestFile} from './slop.js';
 import {displayText} from './text.js';
 import {NPX_COMMAND} from './version.js';
@@ -7,7 +5,6 @@ import {NPX_COMMAND} from './version.js';
 export const POLICY_PROTOCOL = 'gitbills-policy/1';
 export const POLICY_HEADING = '## Pull requests from agents';
 export const POLICY_MAX_BYTES = 262_144;
-// The files a change must not rewrite under the policy they set: the policy itself and the trust lists.
 export const POLICY_FILES = Object.freeze(['AGENTS.md', '.github/AGENTS.md', 'VOUCHED.td', '.github/VOUCHED.td']);
 export const POLICY_BLOCK = [
   POLICY_HEADING,
@@ -20,7 +17,6 @@ export const POLICY_BLOCK = [
 
 const HEADING_RE = /^(#{2,3})[ \t]+(?:pull[ \t]+requests?[ \t]+from[ \t]+(?:ai[ \t]+)?agents|(?:ai[ \t]+)?agent[ \t]+pull[ \t]+requests?|gitbills(?:[ \t]+policy)?)[ \t]*(?::[ \t]*)?(?:#+[ \t]*)?$/i;
 const BULLET_RE = /^[ \t]*[-*+][ \t]+([^\n]+)$/;
-// A plain `key: value` line (4 spaces in is code).
 const DIRECTIVE_RE = /^ {0,3}[A-Za-z*`_][A-Za-z0-9_ `*'-]{0,60}:/;
 const KEYS = {
   preflight: 'preflight',
@@ -40,7 +36,6 @@ const KEYS = {
 export const POLICY_RULE_KEYS = Object.freeze(['preflight', 'max_files_changed', 'max_lines_changed', 'tests',
   'protected_paths', 'issue_link', 'ai_disclosure', 'dependencies', 'vouch', 'agents', 'max_open_prs_per_author',
   'commercial_vendor_prs', 'scout_vouches']);
-// value: other words for it.
 const choices = spec => Object.fromEntries(Object.entries(spec).flatMap(([v, w]) => [v, ...w.split(' ')].map(x => [x, v])));
 const CHOICES = {
   agents: choices({allowed: 'open allow welcome yes true', allowed_with_preflight: 'preflight with_preflight require_preflight',
@@ -49,17 +44,13 @@ const CHOICES = {
   scout_vouches: choices({allow: 'allowed', maintainers_only: 'disabled'}),
 };
 const UNLIMITED_RE = /^(?:null|none|unlimited|~)$/i;
-// Linear: a plain /[ \t]+$/ is quadratic on a long run of spaces.
 const trimWs = s => s.replace(/^[ \t]+|(?<![ \t])[ \t]+$/g, '');
-// Keys lose Markdown emphasis and read _ as -; values lose backticks and the closing ** of a bold key
-// (`**Tests:** required`), but keep * and _ (globs and paths need them).
 const keyOf = s => s.replace(/[`*]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 const plain = s => trimWs(s.replace(/`/g, '').replace(/^[ \t]*(?:\*\*|__)(?=[ \t])/, ''));
 const REQUIRED_RE = /\b(?:required|require|must|yes|always|on|true)\b/i;
 const NEGATIVE_RE = /^(?:optional|not[ \t]+required|no|never|off|false)\b/i;
 const PATH_PATTERN_RE = /^[A-Za-z0-9_.*\/ -]{1,200}$/;
 
-// A choice as written (lowercase, before any (note) or # comment), else null.
 function choiceOf(table, value) {
   let v = value.length > 200 ? '' : value.toLowerCase().replace(/[`*"']/g, '');
   const cut = v.search(/[ \t]#|\(/);
@@ -67,7 +58,6 @@ function choiceOf(table, value) {
   return Object.hasOwn(table, v) ? table[v] : null;
 }
 
-/** The policy section of an AGENTS.md text: every rule (null when unset) and unread lines. */
 export function parsePolicy(text) {
   const rules = Object.fromEntries(POLICY_RULE_KEYS.map(k => [k, k === 'protected_paths' ? [] : null]));
   const result = {protocol: POLICY_PROTOCOL, found: false, heading_line: null, rules, unrecognized: []};
@@ -99,7 +89,6 @@ export function parsePolicy(text) {
       if (result.unrecognized.length < 20) result.unrecognized.push(displayText(item, 160));
     }
   }
-  // What agents implies, unless the section says otherwise.
   if (rules.agents === 'allowed_with_preflight' && rules.preflight === null) rules.preflight = true;
   if (rules.agents === 'vouched_only' && rules.vouch === null) rules.vouch = 'required';
   return result;
@@ -143,7 +132,6 @@ function globToRegExp(pattern) {
   }
   return new RegExp(`^${re}$`);
 }
-/** A matcher for one protected-path pattern: `dir/`, an exact path (or folder), or a * / ** glob. */
 function protectedMatcher(pattern) {
   if (pattern.includes('*')) {
     const a = globToRegExp(pattern), b = globToRegExp(`${pattern.replace(/\/+$/, '')}/**`);
@@ -152,10 +140,8 @@ function protectedMatcher(pattern) {
   if (pattern.endsWith('/')) return path => path.startsWith(pattern);
   return path => path === pattern || path.startsWith(`${pattern}/`);
 }
-/** Whether a changed path falls under a protected-path pattern: `dir/`, an exact path (or folder), or a * / ** glob. */
 export const matchesProtected = (path, pattern) => protectedMatcher(pattern)(path);
 
-// The new file as the hunks show it: context and added lines in new-file order (removed lines are gone).
 function newFileView(file) {
   const rows = file.context.map(c => ({text: c.text, line: c.line, added: false}));
   for (const a of file.added) if (a.line !== null) rows.push({text: a.text, line: a.line, added: true});
@@ -165,12 +151,10 @@ const PKG_SECTION_RE = /^[ \t]*"((?:dev|peer|optional|bundled?)?[Dd]ependencies|
 const PKG_RUNTIME = new Set(['dependencies', 'peerDependencies', 'optionalDependencies', 'overrides', 'resolutions']);
 const TOML_TABLE_RE = /^[ \t]*\[([^\]\n]+)\][ \t]*(?:#[^\n]*)?$/;
 const REQ_FILE_RE = /(?:^|\/)requirements(?:[^/]*\.txt|\/[^/]+\.txt)$/i;
-// A requirement, an editable, VCS, URL or path install, an included file, or another package index.
 const REQ_LINE_RE = /^[ \t]*(?:[A-Za-z0-9][A-Za-z0-9_.-]*[ \t]*(?:\[[A-Za-z0-9_,. -]*\][ \t]*)?(?:[=<>!~]=|[<>@;]|$)|-[eirf](?:[ \t]|$)|--(?:editable|requirement|index-url|extra-index-url|find-links|trusted-host)\b|(?:git|hg|svn|bzr)\+|(?:https?|file):\/\/|\.{0,2}\/)/;
 const QUOTED_NAME_RE = /["'][A-Za-z0-9]/;
 const depth = (s, open, close) => { let d = 0; for (const c of s) d += open.includes(c) ? 1 : close.includes(c) ? -1 : 0; return d; };
 
-/** Whether a file adds a runtime dependency (manifests, requirements*.txt, a lockfile entry off the registry). */
 export function addsRuntimeDependency(file) {
   const full = file.path ?? '';
   const name = full.split('/').at(-1).toLowerCase();
@@ -278,14 +262,12 @@ export const POLICY_REMEDIATIONS = Object.freeze({
   policy_file_modified: 'Change AGENTS.md and VOUCHED.td in a pull request of their own that a maintainer reviews: a change never rewrites its own rules.',
 });
 
-/** Policy findings for a parsed diff: high for a violation, info for a rule it could not check offline. */
 export function evaluatePolicy(parsed, rules, {title = '', body = '', policyPath = null, requireLinkedIssue = false} = {}) {
   const out = [];
   const v = (rule, detail, path = null, severity = 'high') => out.push({rule, detail, severity, path});
   const r = rules ?? {};
   const changed = parsed.paths.length;
   const lines = parsed.linesAdded + parsed.linesRemoved;
-  // Offline nobody knows who opens it; the Action exempts maintainers.
   if (r.agents === 'maintainers_only') v('agents_maintainers_only', 'AGENTS.md restricts agent pull requests to repository maintainers');
   if (r.max_files_changed !== null && r.max_files_changed !== undefined && changed > r.max_files_changed) {
     v('max_files_changed_exceeded', `${changed} files changed, at most ${r.max_files_changed} allowed`);
@@ -337,7 +319,6 @@ export function evaluatePolicy(parsed, rules, {title = '', body = '', policyPath
   return out;
 }
 
-/** AGENTS.md text with the policy block appended; throws when the section already exists. */
 export function appendPolicyBlock(existing) {
   const text = existing ?? '';
   if (parsePolicy(text).found) {
@@ -350,7 +331,6 @@ export function appendPolicyBlock(existing) {
   return `${text}${sep}${POLICY_BLOCK}\n`;
 }
 
-/** A parsePolicy result as terminal lines. */
 export function formatPolicyTerminal(p, source) {
   const lines = [`AGENTS.md policy (${POLICY_PROTOCOL}): ${displayText(source ?? 'AGENTS.md', 200)}`];
   if (!p.found) {
