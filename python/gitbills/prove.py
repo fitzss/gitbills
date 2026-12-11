@@ -47,7 +47,7 @@ _WIN = sys.platform == 'win32'
 _A = re.ASCII
 _TEST_DIR_RE = re.compile(r'(?:^|/)(?:tests?|__tests__|specs?|mdtest|testdata|benches)/', re.I | _A)
 _TEST_NAME_RE = re.compile(r'[._-](?:tests?|specs?)\.[A-Za-z0-9]+\Z|^test_[^/]+\.[A-Za-z0-9]+\Z|^conftest\.py\Z', re.I | _A)
-_NONE_ATTR_RE = re.compile(r'AttributeError:[ \t]*[\'"]NoneType[\'"][ \t]+object[ \t]+has[ \t]+no[ \t]+attribute\b', _A)
+_ATTR_MISSING_RE = re.compile(r'\bAttributeError:[ \t]*(?![\'"]NoneType[\'"][ \t]+object[ \t]+has[ \t]+no[ \t]+attribute\b)\S', _A)
 _ASSERT_FAIL_RE = re.compile(r'\bAssertionError\b|\bDID NOT RAISE\b|\bERR_ASSERTION\b', _A)
 _MISSING_SYM_RE = re.compile(
     r'\b(?:ImportError|ModuleNotFoundError|SyntaxError|IndentationError|TabError|NameError)\b'
@@ -58,7 +58,6 @@ _MISSING_SYM_RE = re.compile(
 _COLLECT_EXIT2_RE = re.compile(
     r'\bERROR collecting\b|\bInterrupted:[ \t]+[0-9]+[ \t]+errors?[ \t]+during[ \t]+collection\b'
     r'|\[build failed\]|\[setup failed\]|\bpytest: error:', re.I | _A)
-_ATTR_ERR_RE = re.compile(r'\bAttributeError\b', _A)
 _FAIL_COLON_RE = re.compile(r'\bFAIL:', re.I | _A)
 _ZERO_PYTEST_RE = re.compile(r'\bcollected 0 items\b|\bno tests ran in\b', re.I | _A)
 _ZERO_UNITTEST_RE = re.compile(r'\bRan 0 tests in\b', re.I | _A)
@@ -97,8 +96,7 @@ def classify_fail_before_kind(exit_code, excerpt=''):
     has_assert = bool(_ASSERT_FAIL_RE.search(txt))
     if exit_code == 2 and (_COLLECT_EXIT2_RE.search(txt) or (not has_assert and not _FAIL_COLON_RE.search(txt))):
         return 'collection_or_symbol_missing'
-    has_attr_missing = bool(_ATTR_ERR_RE.search(_NONE_ATTR_RE.sub('', txt)))
-    if (_MISSING_SYM_RE.search(txt) or has_attr_missing) and not has_assert:
+    if (_MISSING_SYM_RE.search(txt) or _ATTR_MISSING_RE.search(txt)) and not has_assert:
         return 'collection_or_symbol_missing'
     return 'behavior_or_assertion'
 

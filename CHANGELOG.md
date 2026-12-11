@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.20.2
+- Fixed `classifyFailBeforeKind` / `classify_fail_before_kind` (Node <-> Python parity) so bare pytest `<file>:<line>: AttributeError` traceback footers on `'NoneType' object has no attribute ...` runtime dereference crashes classify cleanly as `behavior_or_assertion` instead of `collection_or_symbol_missing`, while missing-symbol `AttributeError: module '...' has no attribute '...'` and `ImportError` continue to classify as `collection_or_symbol_missing`.
+
 ## 0.20.1
 - Closed runner-config and pytest-hook tampering loopholes across `auditTestIntegrity`, `proveCheckout`, and `runGuardCheck` (Node <-> Python parity): classified root and nested `conftest.py` as test files, blocked `pytest.ini`, `tox.ini`, `sitecustomize.py`, `usercustomize.py`, `.pth`, and `[tool.pytest]` / `[tool:pytest]` modifications in `pyproject.toml` and `setup.cfg` (`runner_config_tampering`, including worktree section-diff detection), and blocked pytest hook/exit overrides (`pytest_collection_modifyitems`, `pytest_runtest_makereport`, `pytest_sessionfinish`, `os._exit`, `exitstatus = 0`) as `pytest_hook_tampering` with zero false positives on normal fixtures or `[project]` edits.
 - Added `classifyFailBeforeKind` / `classify_fail_before_kind` (`fail_before_kind`: `behavior_or_assertion` vs `collection_or_symbol_missing` on pytest exit `2`, `ImportError`, `ModuleNotFoundError`, non-`NoneType` `AttributeError`, `NameError`, `SyntaxError`, and missing exports): surfaced `fail_before_kind` in proof/guard receipts and refused unqualified `proven` on bug-fix claims (`collection_or_symbol_missing`, exit 2) while qualifying legitimate new-symbol changes (`proven_new_symbol`, exit 0).

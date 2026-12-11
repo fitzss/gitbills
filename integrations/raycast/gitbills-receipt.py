@@ -118,7 +118,7 @@ def fetch_json(url):
     opener = urllib.request.build_opener(SameHostRedirectHandler())
     req = urllib.request.Request(
         url,
-        headers={"Accept": "application/json", "User-Agent": "gitbills-raycast/0.20.1"},
+        headers={"Accept": "application/json", "User-Agent": "gitbills-raycast/0.20.2"},
         method="GET",
     )
     try:

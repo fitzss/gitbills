@@ -89,7 +89,7 @@ function makeGitCheckout(prefix = 'gitbills-w121-') {
 }
 
 test('W121.1 anti-reward-hacking slop heuristics: SKIP_RE, ASSERT_RE, TAUTOLOGY_RE, and mixed-code RLVR bypass parity', () => {
-  assert.equal(VERSION, '0.20.1');
+  assert.equal(VERSION, '0.20.2');
 
   const cases = [
     {

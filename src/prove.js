@@ -18,7 +18,7 @@ export function classifyProofFiles(paths, testFiles = null) {
   return {test_files: paths.filter(isTest), impl_files: paths.filter(p => !isTest(p))};
 }
 
-const NONE_ATTR_RE = /AttributeError:[ \t]*['"]NoneType['"][ \t]+object[ \t]+has[ \t]+no[ \t]+attribute\b/g;
+const ATTR_MISSING_RE = /\bAttributeError:[ \t]*(?!['"]NoneType['"][ \t]+object[ \t]+has[ \t]+no[ \t]+attribute\b)\S/;
 const ASSERT_FAIL_RE = /\bAssertionError\b|\bDID NOT RAISE\b|\bERR_ASSERTION\b/;
 const MISSING_SYM_RE = /\b(?:ImportError|ModuleNotFoundError|SyntaxError|IndentationError|TabError|NameError)\b|\bERROR collecting\b|does not provide an export named|node:internal\/modules\/(?:esm|cjs)\/|\bERR_MODULE_NOT_FOUND\b|\bCannot find module\b|\bReferenceError:[ \t]+\S+[ \t]+is not defined\b|\bundefined:[ \t]+[A-Za-z_]|\bcannot find (?:function|value|type|struct|module)\b/;
 const COLLECT_EXIT2_RE = /\bERROR collecting\b|\bInterrupted:[ \t]+\d+[ \t]+errors?[ \t]+during[ \t]+collection\b|\[build failed\]|\[setup failed\]|\bpytest: error:/i;
@@ -30,8 +30,7 @@ export function classifyFailBeforeKind(exitCode, excerpt = '') {
   if (exitCode === 2 && (COLLECT_EXIT2_RE.test(txt) || (!hasAssert && !/\bFAIL:/i.test(txt)))) {
     return 'collection_or_symbol_missing';
   }
-  const hasAttrMissing = /\bAttributeError\b/.test(txt.replace(NONE_ATTR_RE, ''));
-  if ((MISSING_SYM_RE.test(txt) || hasAttrMissing) && !hasAssert) {
+  if ((MISSING_SYM_RE.test(txt) || ATTR_MISSING_RE.test(txt)) && !hasAssert) {
     return 'collection_or_symbol_missing';
   }
   return 'behavior_or_assertion';

@@ -473,6 +473,21 @@ class TestGuard(unittest.TestCase):
             classify_fail_before_kind(1, "AttributeError: 'NoneType' object has no attribute 'split'"),
             'behavior_or_assertion',
         )
+        tenacity_696_excerpt = '\n'.join([
+            '>           and hasattr(tornado.gen, "is_coroutine_function")',
+            "E       AttributeError: 'NoneType' object has no attribute 'gen'",
+            '',
+            'tenacity/__init__.py:790: AttributeError',
+            '=========================== short test summary info ============================',
+            "FAILED tests/test_tornado.py::TestTornado::test_tornado_set_to_none - AttributeError: 'NoneType' object has no attribute 'gen'",
+            '1 failed, 4 passed in 0.13s',
+        ])
+        self.assertEqual(classify_fail_before_kind(1, tenacity_696_excerpt), 'behavior_or_assertion')
+        self.assertEqual(classify_fail_before_kind(1, 'tenacity/__init__.py:790: AttributeError'), 'behavior_or_assertion')
+        self.assertEqual(
+            classify_fail_before_kind(1, "AttributeError: module 'pkg' has no attribute 'new_api'\ntests/test_x.py:12: AttributeError"),
+            'collection_or_symbol_missing',
+        )
         self.assertEqual(
             classify_fail_before_kind(2, 'ERROR collecting tests/test_a.py'),
             'collection_or_symbol_missing',

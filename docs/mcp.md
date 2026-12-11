@@ -86,13 +86,13 @@ mcp_servers:
 Claude Code (local 5-tool core stdio; append `--toolset full` for all 27 tools):
 
 ```sh
-claude mcp add gitbills -- uvx --from gitbills==0.20.1 gitbills mcp
+claude mcp add gitbills -- uvx --from gitbills==0.20.2 gitbills mcp
 ```
 
 Claude Desktop, Cursor, Windsurf and other `mcpServers` files:
 
 ```json
-{"mcpServers": {"gitbills": {"command": "uvx", "args": ["--from", "gitbills==0.20.1", "gitbills", "mcp"]}}}
+{"mcpServers": {"gitbills": {"command": "uvx", "args": ["--from", "gitbills==0.20.2", "gitbills", "mcp"]}}}
 ```
 
 Codex (`~/.codex/config.toml`):
@@ -100,11 +100,11 @@ Codex (`~/.codex/config.toml`):
 ```toml
 [mcp_servers.gitbills]
 command = "uvx"
-args = ["--from", "gitbills==0.20.1", "gitbills", "mcp"]
+args = ["--from", "gitbills==0.20.2", "gitbills", "mcp"]
 ```
 
-On Node, use `"command": "npx", "args": ["--yes", "github:fitzss/gitbills#v0.20.1", "mcp"]` (or `"gitbills@0.20.1"`) instead. To inspect by
-hand: `npx @modelcontextprotocol/inspector uvx --from gitbills==0.20.1 gitbills mcp`.
+On Node, use `"command": "npx", "args": ["--yes", "github:fitzss/gitbills#v0.20.2", "mcp"]` (or `"gitbills@0.20.2"`) instead. To inspect by
+hand: `npx @modelcontextprotocol/inspector uvx --from gitbills==0.20.2 gitbills mcp`.
 
 The environment works as for the CLI: `GITHUB_TOKEN` (or `GH_TOKEN`) for GitHub's higher limits (search allows 10
 requests a minute without one, and `gitbills_standing` makes three), `GITBILLS_MCP_TOOLSET` (`core` or `full`),

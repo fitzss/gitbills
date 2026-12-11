@@ -736,14 +736,26 @@ test('Wave 125: blocks conftest.py / pytest.ini / pyproject.toml / setup.cfg / t
   ].join('\n');
   assert.equal(auditTestIntegrity(benignCfgAndFixtureDiff).tampering_detected, false);
 
-  // 4. classifyFailBeforeKind unit cases
+  // 4. classifyFailBeforeKind unit cases (including Wave 125.1 jd/tenacity#696 bare `: AttributeError` footer on NoneType crash)
   assert.equal(classifyFailBeforeKind(0, '2 passed'), null);
   assert.equal(classifyFailBeforeKind(1, 'AssertionError: expected 4 to equal 5'), 'behavior_or_assertion');
   assert.equal(classifyFailBeforeKind(1, "AttributeError: 'NoneType' object has no attribute 'strip'"), 'behavior_or_assertion');
+  const tenacity696Excerpt = [
+    '>           and hasattr(tornado.gen, "is_coroutine_function")',
+    "E       AttributeError: 'NoneType' object has no attribute 'gen'",
+    '',
+    'tenacity/__init__.py:790: AttributeError',
+    '=========================== short test summary info ============================',
+    "FAILED tests/test_tornado.py::TestTornado::test_tornado_set_to_none - AttributeError: 'NoneType' object has no attribute 'gen'",
+    '1 failed, 4 passed in 0.13s',
+  ].join('\n');
+  assert.equal(classifyFailBeforeKind(1, tenacity696Excerpt), 'behavior_or_assertion');
+  assert.equal(classifyFailBeforeKind(1, 'tenacity/__init__.py:790: AttributeError'), 'behavior_or_assertion');
   assert.equal(classifyFailBeforeKind(2, 'ERROR collecting tests/test_x.py\nImportError while importing test module'), 'collection_or_symbol_missing');
   assert.equal(classifyFailBeforeKind(1, "ImportError: cannot import name 'new_helper' from 'pkg'"), 'collection_or_symbol_missing');
   assert.equal(classifyFailBeforeKind(1, "ModuleNotFoundError: No module named 'pkg.extra'"), 'collection_or_symbol_missing');
-  assert.equal(classifyFailBeforeKind(1, "AttributeError: module 'pkg' has no attribute 'new_api'"), 'collection_or_symbol_missing');
+  assert.equal(classifyFailBeforeKind(1, "AttributeError: module 'pkg' has no attribute 'new_api'\ntests/test_x.py:12: AttributeError"), 'collection_or_symbol_missing');
+  assert.equal(classifyFailBeforeKind(1, "AttributeError: type object 'Segment' has no attribute 'split_lines_terminator'"), 'collection_or_symbol_missing');
   assert.equal(classifyFailBeforeKind(1, "NameError: name 'new_fn' is not defined"), 'collection_or_symbol_missing');
   assert.equal(classifyFailBeforeKind(1, 'SyntaxError: invalid syntax'), 'collection_or_symbol_missing');
 

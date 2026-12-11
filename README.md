@@ -10,13 +10,13 @@ Proves a pull request's regression test **fails on `base` without the fix and pa
 ## Quickstart (Zero Install)
 
 ```sh
-uvx --from gitbills==0.20.1 gitbills init                             # write lean .github/workflows/anti-tautology.yml (--all adds MCP + AGENTS.md + PR template)
-uvx --from gitbills==0.20.1 gitbills preflight                        # <1ms offline 14-rule Security X-Ray + anti-slop + base-branch AGENTS.md check
-uvx --from gitbills==0.20.1 gitbills prove --sandbox auto             # isolated two-worktree FAIL -> PASS regression test proof (auto-detects test cmd)
-uvx --from gitbills==0.20.1 gitbills prove-patch --repo owner/repo    # pre-PR remote counterfactual FAIL -> PASS patch proof before gh pr create
-uvx --from gitbills==0.20.1 gitbills triage owner/repo                # maintainer PR queue triage (or swap github.com -> gitbills.com)
-claude mcp add gitbills -- uvx --from gitbills==0.20.1 gitbills mcp   # 5-tool core local stdio MCP (--toolset full exposes all 27 tools)
-npx --yes github:fitzss/gitbills#v0.20.1 preflight                    # Node 18+ zero-install from tagged GitHub release (or gitbills@0.20.1)
+uvx --from gitbills==0.20.2 gitbills init                             # write lean .github/workflows/anti-tautology.yml (--all adds MCP + AGENTS.md + PR template)
+uvx --from gitbills==0.20.2 gitbills preflight                        # <1ms offline 14-rule Security X-Ray + anti-slop + base-branch AGENTS.md check
+uvx --from gitbills==0.20.2 gitbills prove --sandbox auto             # isolated two-worktree FAIL -> PASS regression test proof (auto-detects test cmd)
+uvx --from gitbills==0.20.2 gitbills prove-patch --repo owner/repo    # pre-PR remote counterfactual FAIL -> PASS patch proof before gh pr create
+uvx --from gitbills==0.20.2 gitbills triage owner/repo                # maintainer PR queue triage (or swap github.com -> gitbills.com)
+claude mcp add gitbills -- uvx --from gitbills==0.20.2 gitbills mcp   # 5-tool core local stdio MCP (--toolset full exposes all 27 tools)
+npx --yes github:fitzss/gitbills#v0.20.2 preflight                    # Node 18+ zero-install from tagged GitHub release (or gitbills@0.20.2)
 brew install fitzss/tap/gitbills                                      # macOS / Linux Homebrew tap (also gh extension install fitzss/gh-bills)
 ```
 
@@ -26,7 +26,7 @@ Node and Python give the same answers, byte for byte ([docs/usage.md](docs/usage
 
 ## 1-Command Anti-Tautology CI Gate (`gitbills init` & GitHub Action)
 
-Run `uvx --from gitbills==0.20.1 gitbills init` in any public or private repository to write **only** a single SHA-pinned `.github/workflows/anti-tautology.yml` file by default (pass `--mcp`, `--agents-md`, `--pr-template`, or `--all` to also generate `.mcp.json` / `.vscode/mcp.json`, executable `AGENTS.md`, and `.github/PULL_REQUEST_TEMPLATE.md`):
+Run `uvx --from gitbills==0.20.2 gitbills init` in any public or private repository to write **only** a single SHA-pinned `.github/workflows/anti-tautology.yml` file by default (pass `--mcp`, `--agents-md`, `--pr-template`, or `--all` to also generate `.mcp.json` / `.vscode/mcp.json`, executable `AGENTS.md`, and `.github/PULL_REQUEST_TEMPLATE.md`):
 
 ```yaml
 # .github/workflows/anti-tautology.yml
@@ -45,7 +45,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: fitzss/gitbills@98372767e7d187420b70f8f8aafcf1b9fb5c53bb # v0.17.0 (or pin v0.20.1 commit SHA)
+      - uses: fitzss/gitbills@98372767e7d187420b70f8f8aafcf1b9fb5c53bb # v0.17.0 (or pin v0.20.2 commit SHA)
         with:
           prove-command: auto
           sandbox: auto
@@ -55,13 +55,13 @@ jobs:
 
 - **Two-phase `FAIL -> PASS` proof:** Auto-detects `npm test`, `node --test`, `pytest`, `unittest`, `cargo test`, or `go test ./...` and blocks tautological `PASS -> PASS` tests that pass on `base` without the fix.
 - **Private-repo safe by default:** `publish-proof` defaults to `"false"` (zero outbound data egress) and fails closed if enabled on a private repository; fork `prove-command` execution under `pull_request_target` is hard-refused.
-- **Zero-checkout API X-Ray gate:** For a pure API-diff security, slop, and `AGENTS.md` check under `pull_request_target` with no checkout and no PR code execution, omit `actions/checkout` and `prove-command`: `uses: fitzss/gitbills@v0.20.1` (pin the release's 40-hex commit SHA; [docs/github-action.md](docs/github-action.md)).
+- **Zero-checkout API X-Ray gate:** For a pure API-diff security, slop, and `AGENTS.md` check under `pull_request_target` with no checkout and no PR code execution, omit `actions/checkout` and `prove-command`: `uses: fitzss/gitbills@v0.20.2` (pin the release's 40-hex commit SHA; [docs/github-action.md](docs/github-action.md)).
 
 ## Connect Your Coding Agent (5-Tool Core Local MCP & Remote MCP)
 
 [![Install in Cursor](https://img.shields.io/badge/Cursor-1--Click_Install_MCP-0f766e?style=for-the-badge)](cursor://anysphere.cursor-deeplink/mcp/install?name=gitbills&config=eyJ1cmwiOiJodHRwczovL2dpdGJpbGxzLmNvbS9tY3AifQ==) [![Install in VS Code](https://img.shields.io/badge/VS_Code-1--Click_Install_MCP-007ACC?style=for-the-badge)](vscode:mcp/install?%7B%22name%22%3A%22gitbills%22%2C%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fgitbills.com%2Fmcp%22%7D) [![Connect Guide](https://img.shields.io/badge/Connect-gitbills.com%2Fconnect-111827?style=for-the-badge)](https://gitbills.com/connect)
 
-- **Local stdio MCP (`gitbills mcp`, 5 core tools by default):** `uvx --from gitbills==0.20.1 gitbills mcp` lists only the 5 focused PR verification & triage tools in `tools/list` (`gitbills_preflight`, `gitbills_triage`, `gitbills_standing`, `gitbills_list_bounties`, `gitbills_prove`) to keep agent context lean. Pass `--toolset full` (or set `GITBILLS_MCP_TOOLSET=full`) to list all 27 tools; `tools/call` always dispatches all 27 tools in both modes ([docs/mcp.md](docs/mcp.md)).
+- **Local stdio MCP (`gitbills mcp`, 5 core tools by default):** `uvx --from gitbills==0.20.2 gitbills mcp` lists only the 5 focused PR verification & triage tools in `tools/list` (`gitbills_preflight`, `gitbills_triage`, `gitbills_standing`, `gitbills_list_bounties`, `gitbills_prove`) to keep agent context lean. Pass `--toolset full` (or set `GITBILLS_MCP_TOOLSET=full`) to list all 27 tools; `tools/call` always dispatches all 27 tools in both modes ([docs/mcp.md](docs/mcp.md)).
 - **Zero-install Remote MCP (`https://gitbills.com/mcp`):**
   - **Cursor (1-click):** [Install GitBills MCP in Cursor](cursor://anysphere.cursor-deeplink/mcp/install?name=gitbills&config=eyJ1cmwiOiJodHRwczovL2dpdGJpbGxzLmNvbS9tY3AifQ==)
   - **VS Code (1-click):** [Install GitBills MCP in VS Code](vscode:mcp/install?%7B%22name%22%3A%22gitbills%22%2C%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fgitbills.com%2Fmcp%22%7D)
@@ -88,11 +88,11 @@ jobs:
 
 ```md
 ## Pull requests from agents
-- Preflight: run `npx --yes github:fitzss/gitbills#v0.20.1 preflight --markdown` and paste its receipt into the PR body.
+- Preflight: run `npx --yes github:fitzss/gitbills#v0.20.2 preflight --markdown` and paste its receipt into the PR body.
 - Max files changed: 25
 - Max lines changed: 800
 - Tests: required for code changes
 - Protected paths: .github/workflows/, LICENSE
 ```
 
-**Replace `hub` with `bills`:** `github.com/OWNER/REPO` -> `gitbills.com/OWNER/REPO` ([extension/](extension/) or [gitbills.com/github.user.js](https://gitbills.com/github.user.js)). `pre-commit` (`rev: v0.20.1`): `gitbills-preflight` and `gitbills-policy`. Editor & CI integrations: VS Code / Cursor / Windsurf ([integrations/vscode/](integrations/vscode/)), Neovim ([integrations/nvim/](integrations/nvim/)), Claude Code hook ([integrations/claude-code/gitbills-preflight.md](integrations/claude-code/gitbills-preflight.md)), Raycast ([integrations/raycast/](integrations/raycast/)), GitLab & Forgejo ([integrations/ci-adapters/](integrations/ci-adapters/)). Agent skill: [SKILL.md](SKILL.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
+**Replace `hub` with `bills`:** `github.com/OWNER/REPO` -> `gitbills.com/OWNER/REPO` ([extension/](extension/) or [gitbills.com/github.user.js](https://gitbills.com/github.user.js)). `pre-commit` (`rev: v0.20.2`): `gitbills-preflight` and `gitbills-policy`. Editor & CI integrations: VS Code / Cursor / Windsurf ([integrations/vscode/](integrations/vscode/)), Neovim ([integrations/nvim/](integrations/nvim/)), Claude Code hook ([integrations/claude-code/gitbills-preflight.md](integrations/claude-code/gitbills-preflight.md)), Raycast ([integrations/raycast/](integrations/raycast/)), GitLab & Forgejo ([integrations/ci-adapters/](integrations/ci-adapters/)). Agent skill: [SKILL.md](SKILL.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
