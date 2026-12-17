@@ -7,6 +7,8 @@ Proves a pull request's regression test **fails on `base` without the fix and pa
 
 [![PyPI](https://img.shields.io/pypi/v/gitbills?label=PyPI)](https://pypi.org/project/gitbills/) [![npm](https://img.shields.io/npm/v/gitbills?label=npm)](https://www.npmjs.com/package/gitbills) [![MCP Registry](https://img.shields.io/badge/MCP_Registry-io.github.fitzss%2Fgitbills-0f766e)](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.fitzss/gitbills) [![Glama MCP](https://glama.ai/mcp/servers/fitzss/gitbills/badges/score.svg)](https://glama.ai/mcp/servers/fitzss/gitbills) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-fitzss-gitbills-0891370e/badge.svg)](https://www.tensorblock.co/mcp/servers/github-fitzss-gitbills-0891370e)
+
 ## Quickstart (Zero Install)
 
 ```sh
